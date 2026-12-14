@@ -109,6 +109,23 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         FOUND_AND_SUCCESSFULLY_USED_RECIPE = 2;
 
     public static final int OTHER_SLOT_COUNT = 5;
+
+    /**
+     * Y of the item slot block: small offset from the top border, level with the progress bar.
+     */
+    public static final int ITEM_ROW_Y = 8;
+    /**
+     * Half a slot height. Used as the gap between the item block, the fluid row and the service row.
+     */
+    public static final int ROW_GAP = 9;
+    /**
+     * Y of the service widget row used by the classic layout: machines with at most one fluid slot.
+     */
+    public static final int CLASSIC_SERVICE_ROW_Y = 62;
+    /**
+     * Y of the item slot block used by the classic layout: machines with at most one fluid slot.
+     */
+    public static final int CLASSIC_ITEM_ROW_Y = 24;
     public final ItemStack[] mOutputItems;
     public final int mInputSlotCount, mAmperage;
     public boolean mAllowInputFromOutputSide = false, mFluidTransfer = false, mItemTransfer = false,
@@ -118,6 +135,10 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
     public int mProgresstime = 0, mMaxProgresstime = 0, mEUt = 0, mOutputBlocked = 0;
     public ForgeDirection mMainFacing = ForgeDirection.WEST;
     public FluidStack mOutputFluid;
+    /**
+     * Fluid outputs of the running recipe. Slot 0 mirrors {@link #mOutputFluid} for NBT backwards compatibility.
+     */
+    protected final FluidStack[] mOutputFluids = new FluidStack[MAX_FLUID_SLOTS];
     protected final OverclockDescriber overclockDescriber;
 
     /**
@@ -133,6 +154,34 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         this::getCapacity);
 
     /**
+     * Tanks of the fluid slots 1..n-1. Slot 0 is served by {@link #fluidTank} and {@link #fluidOutputTank}.
+     */
+    protected final FluidStackTank[] fluidExtraInputTanks = new FluidStackTank[MAX_FLUID_SLOTS];
+    protected final FluidStackTank[] fluidExtraOutputTanks = new FluidStackTank[MAX_FLUID_SLOTS];
+
+    {
+        for (int i = 0; i < MAX_FLUID_SLOTS; i++) {
+            final int tIndex = i + 1;
+            fluidExtraInputTanks[i] = new FluidStackTank(
+                () -> getFillableStack(tIndex),
+                fluidStack -> setFillableStack(tIndex, fluidStack),
+                this::getRealCapacity);
+            fluidExtraOutputTanks[i] = new FluidStackTank(
+                () -> getDrainableStack(tIndex),
+                fluidStack -> setDrainableStack(tIndex, fluidStack),
+                this::getCapacity);
+        }
+    }
+
+    protected FluidStackTank getFluidInputTank(int aIndex) {
+        return aIndex <= 0 ? fluidTank : fluidExtraInputTanks[aIndex - 1];
+    }
+
+    protected FluidStackTank getFluidOutputTank(int aIndex) {
+        return aIndex <= 0 ? fluidOutputTank : fluidExtraOutputTanks[aIndex - 1];
+    }
+
+    /**
      * Registers machine with single-line description.
      *
      * @param aOverlays 0 = SideFacingActive 1 = SideFacingInactive 2 = FrontFacingActive 3 = FrontFacingInactive 4 =
@@ -144,6 +193,24 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
      */
     public MTEBasicMachine(int aID, String aName, String aNameRegional, int aTier, int aAmperage, String aDescription,
         int aInputSlotCount, int aOutputSlotCount, ITexture... aOverlays) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            aAmperage,
+            aDescription,
+            aInputSlotCount,
+            aOutputSlotCount,
+            1,
+            aOverlays);
+    }
+
+    /**
+     * Registers machine with single-line description and the given amount of fluid slots.
+     */
+    public MTEBasicMachine(int aID, String aName, String aNameRegional, int aTier, int aAmperage, String aDescription,
+        int aInputSlotCount, int aOutputSlotCount, int aFluidSlotCount, ITexture... aOverlays) {
         super(
             aID,
             aName,
@@ -155,6 +222,7 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         mInputSlotCount = Math.max(0, aInputSlotCount);
         mOutputItems = new ItemStack[Math.max(0, aOutputSlotCount)];
         mAmperage = aAmperage;
+        setFluidSlotCount(aFluidSlotCount);
         overclockDescriber = createOverclockDescriber();
     }
 
@@ -163,6 +231,24 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
      */
     public MTEBasicMachine(int aID, String aName, String aNameRegional, int aTier, int aAmperage, String[] aDescription,
         int aInputSlotCount, int aOutputSlotCount, ITexture... aOverlays) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            aAmperage,
+            aDescription,
+            aInputSlotCount,
+            aOutputSlotCount,
+            1,
+            aOverlays);
+    }
+
+    /**
+     * Registers machine with multi-line descriptions and the given amount of fluid slots.
+     */
+    public MTEBasicMachine(int aID, String aName, String aNameRegional, int aTier, int aAmperage, String[] aDescription,
+        int aInputSlotCount, int aOutputSlotCount, int aFluidSlotCount, ITexture... aOverlays) {
         super(
             aID,
             aName,
@@ -174,6 +260,7 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         mInputSlotCount = Math.max(0, aInputSlotCount);
         mOutputItems = new ItemStack[Math.max(0, aOutputSlotCount)];
         mAmperage = aAmperage;
+        setFluidSlotCount(aFluidSlotCount);
         overclockDescriber = createOverclockDescriber();
     }
 
@@ -182,10 +269,19 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
      */
     public MTEBasicMachine(String aName, int aTier, int aAmperage, String[] aDescription, ITexture[][][] aTextures,
         int aInputSlotCount, int aOutputSlotCount) {
+        this(aName, aTier, aAmperage, aDescription, aTextures, aInputSlotCount, aOutputSlotCount, 1);
+    }
+
+    /**
+     * For {@link #newMetaEntity}.
+     */
+    public MTEBasicMachine(String aName, int aTier, int aAmperage, String[] aDescription, ITexture[][][] aTextures,
+        int aInputSlotCount, int aOutputSlotCount, int aFluidSlotCount) {
         super(aName, aTier, OTHER_SLOT_COUNT + aInputSlotCount + aOutputSlotCount + 1, aDescription, aTextures);
         mInputSlotCount = Math.max(0, aInputSlotCount);
         mOutputItems = new ItemStack[Math.max(0, aOutputSlotCount)];
         mAmperage = aAmperage;
+        setFluidSlotCount(aFluidSlotCount);
         overclockDescriber = createOverclockDescriber();
     }
 
@@ -440,7 +536,13 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
 
     @Override
     public boolean isFluidInputAllowed(FluidStack aFluid) {
-        return getFillableStack() != null || (getRecipeMap() != null && getRecipeMap().containsInput(aFluid));
+        if (aFluid == null) return false;
+        // top up a fluid the machine already stores
+        for (int i = 0; i < getFluidSlotCount(); i++) {
+            FluidStack tStack = getFillableStack(i);
+            if (tStack != null && tStack.amount > 0 && tStack.isFluidEqual(aFluid)) return true;
+        }
+        return getRecipeMap() != null && getRecipeMap().containsInput(aFluid);
     }
 
     @Override
@@ -539,7 +641,15 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         aNBT.setInteger("mProgresstime", mProgresstime);
         aNBT.setInteger("mMaxProgresstime", mMaxProgresstime);
         if (mOutputFluid != null) aNBT.setTag("mOutputFluid", mOutputFluid.writeToNBT(new NBTTagCompound()));
+        for (int i = 1; i < mOutputFluids.length; i++) {
+            FluidStack tPending = mOutputFluids[i];
+            if (tPending != null) aNBT.setTag("mOutputFluid" + i, tPending.writeToNBT(new NBTTagCompound()));
+        }
         if (mFluidOut != null) aNBT.setTag("mFluidOut", mFluidOut.writeToNBT(new NBTTagCompound()));
+        for (int i = 1; i < getFluidSlotCount(); i++) {
+            FluidStack tStack = getDrainableStack(i);
+            if (tStack != null) aNBT.setTag("mFluidOut" + i, tStack.writeToNBT(new NBTTagCompound()));
+        }
 
         for (int i = 0; i < mOutputItems.length; i++)
             if (mOutputItems[i] != null) GTUtility.saveItem(aNBT, "mOutputItem" + i, mOutputItems[i]);
@@ -558,8 +668,15 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         mMainFacing = ForgeDirection.getOrientation(aNBT.getInteger("mMainFacing"));
         mProgresstime = aNBT.getInteger("mProgresstime");
         mMaxProgresstime = aNBT.getInteger("mMaxProgresstime");
-        mOutputFluid = FluidStack.loadFluidStackFromNBT(aNBT.getCompoundTag("mOutputFluid"));
         mFluidOut = FluidStack.loadFluidStackFromNBT(aNBT.getCompoundTag("mFluidOut"));
+        for (int i = 1; i < getFluidSlotCount(); i++)
+            setDrainableStack(i, FluidStack.loadFluidStackFromNBT(aNBT.getCompoundTag("mFluidOut" + i)));
+
+        mOutputFluid = FluidStack.loadFluidStackFromNBT(aNBT.getCompoundTag("mOutputFluid"));
+        Arrays.fill(mOutputFluids, null);
+        mOutputFluids[0] = mOutputFluid;
+        for (int i = 1; i < mOutputFluids.length; i++)
+            mOutputFluids[i] = FluidStack.loadFluidStackFromNBT(aNBT.getCompoundTag("mOutputFluid" + i));
 
         for (int i = 0; i < mOutputItems.length; i++) mOutputItems[i] = GTUtility.loadItem(aNBT, "mOutputItem" + i);
     }
@@ -585,10 +702,8 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
                             for (int j = 0; j < mOutputItems.length; j++) if (aBaseMetaTileEntity
                                 .addStackToSlot(getOutputSlot() + ((j + i) % mOutputItems.length), mOutputItems[i]))
                                 break;
-                        if (mOutputFluid != null)
-                            if (getDrainableStack() == null) setDrainableStack(mOutputFluid.copy());
-                            else if (mOutputFluid.isFluidEqual(getDrainableStack()))
-                                getDrainableStack().amount += mOutputFluid.amount;
+                        for (FluidStack tFluid : mOutputFluids) addOutputFluid(tFluid);
+                        Arrays.fill(mOutputFluids, null);
                         Arrays.fill(mOutputItems, null);
                         mOutputFluid = null;
                         mEUt = 0;
@@ -612,19 +727,20 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
 
             boolean tRemovedOutputFluid = false;
 
-            if (doesAutoOutputFluids() && getDrainableStack() != null
+            if (doesAutoOutputFluids() && hasDrainableFluid()
                 && aBaseMetaTileEntity.getFrontFacing() != mMainFacing
                 && (tSucceeded || aTick % 20 == 0)) {
                 IFluidHandler tTank = aBaseMetaTileEntity.getITankContainerAtSide(aBaseMetaTileEntity.getFrontFacing());
                 if (tTank != null) {
-                    FluidStack tDrained = drain(1000, false);
-                    if (tDrained != null) {
+                    for (int i = 0; i < getFluidSlotCount(); i++) {
+                        FluidStack tDrained = drainSlot(i, 1000, false);
+                        if (tDrained == null) continue;
                         final int tFilledAmount = tTank.fill(aBaseMetaTileEntity.getBackFacing(), tDrained, false);
                         if (tFilledAmount > 0)
-                            tTank.fill(aBaseMetaTileEntity.getBackFacing(), drain(tFilledAmount, true), true);
+                            tTank.fill(aBaseMetaTileEntity.getBackFacing(), drainSlot(i, tFilledAmount, true), true);
                     }
                 }
-                if (getDrainableStack() == null) tRemovedOutputFluid = true;
+                if (!hasDrainableFluid()) tRemovedOutputFluid = true;
             }
 
             if (doesAutoOutput() && !isOutputEmpty()
@@ -760,8 +876,67 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
     }
 
     protected boolean canOutput(GTRecipe aRecipe) {
-        return aRecipe != null && (aRecipe.mNeedsEmptyOutput ? isOutputEmpty() && getDrainableStack() == null
-            : canOutput(aRecipe.getFluidOutput(0)) && canOutput(aRecipe.mOutputs));
+        return aRecipe != null && (aRecipe.mNeedsEmptyOutput ? isOutputEmpty() && !hasDrainableFluid()
+            : canOutputFluids(aRecipe.mFluidOutputs) && canOutput(aRecipe.mOutputs));
+    }
+
+    /**
+     * Checks that every fluid the recipe produces can be stored. A fluid type occupies exactly one slot, so each
+     * distinct output needs either a slot that already holds it with enough free space, or a free slot of its own.
+     */
+    protected boolean canOutputFluids(FluidStack[] aOutputs) {
+        if (aOutputs == null || aOutputs.length == 0) return true;
+        if (getFluidSlotCount() <= 0) {
+            for (FluidStack tOutput : aOutputs) if (tOutput != null && tOutput.amount > 0) {
+                mOutputBlocked++;
+                return false;
+            }
+            return true;
+        }
+
+        int tCapacity = getCapacity();
+
+        // merge outputs of the same fluid first, since they share one slot
+        FluidStack[] tMerged = new FluidStack[aOutputs.length];
+        int tMergedCount = 0;
+        for (FluidStack tOutput : aOutputs) {
+            if (tOutput == null || tOutput.amount <= 0) continue;
+            boolean tFound = false;
+            for (int i = 0; i < tMergedCount; i++) {
+                if (tMerged[i].isFluidEqual(tOutput)) {
+                    tMerged[i].amount += tOutput.amount;
+                    tFound = true;
+                    break;
+                }
+            }
+            if (!tFound) tMerged[tMergedCount++] = tOutput.copy();
+        }
+
+        int tFreeSlots = 0;
+        for (int i = 0; i < getFluidSlotCount(); i++) if (getDrainableStack(i) == null) tFreeSlots++;
+
+        for (int i = 0; i < tMergedCount; i++) {
+            FluidStack tOutput = tMerged[i];
+            boolean tStored = false;
+            for (int s = 0; s < getFluidSlotCount(); s++) {
+                FluidStack tStack = getDrainableStack(s);
+                if (tStack == null || !tStack.isFluidEqual(tOutput)) continue;
+                tStored = true;
+                // the slot already holds this fluid and it never spreads to another one
+                if (tStack.amount + tOutput.amount > tCapacity) {
+                    mOutputBlocked++;
+                    return false;
+                }
+                break;
+            }
+            if (tStored) continue;
+            if (tFreeSlots <= 0 || tOutput.amount > tCapacity) {
+                mOutputBlocked++;
+                return false;
+            }
+            tFreeSlots--;
+        }
+        return true;
     }
 
     protected boolean canOutput(ItemStack... aOutputs) {
@@ -778,10 +953,36 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
     }
 
     protected boolean canOutput(FluidStack aOutput) {
-        if (aOutput == null) return true;
-        FluidStack drainableStack = getDrainableStack();
-        if (drainableStack != null && !drainableStack.isFluidEqual(aOutput)) return false;
-        return (drainableStack != null ? drainableStack.amount : 0) + aOutput.amount <= getCapacity();
+        return aOutput == null || canOutputFluids(new FluidStack[] { aOutput });
+    }
+
+    /**
+     * Writes the fluid produced by the finished recipe into its output slot. A fluid type occupies exactly one slot: if
+     * a slot already holds it, the slot is topped up and no other slot is used; otherwise the first free slot is taken.
+     */
+    protected void addOutputFluid(FluidStack aFluid) {
+        if (aFluid == null || aFluid.amount <= 0) return;
+        int tCapacity = getCapacity();
+        if (tCapacity <= 0) return;
+
+        for (int i = 0; i < getFluidSlotCount(); i++) {
+            FluidStack tStack = getDrainableStack(i);
+            if (tStack == null || !tStack.isFluidEqual(aFluid)) continue;
+            int tSpace = tCapacity - tStack.amount;
+            if (tSpace <= 0) return;
+            tStack.amount += Math.min(tSpace, aFluid.amount);
+            markDirtyIfPossible();
+            return;
+        }
+
+        for (int i = 0; i < getFluidSlotCount(); i++) {
+            if (getDrainableStack(i) != null) continue;
+            FluidStack tNew = aFluid.copy();
+            tNew.amount = Math.min(tCapacity, aFluid.amount);
+            setDrainableStack(i, tNew);
+            markDirtyIfPossible();
+            return;
+        }
     }
 
     protected ItemStack getInputAt(int aIndex) {
@@ -1066,7 +1267,7 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         if (tMap == null) return DID_NOT_FIND_RECIPE;
         GTRecipe tRecipe = tMap.findRecipeQuery()
             .items(getAllInputs())
-            .fluids(getFillableStack())
+            .fluids(getAllFillableStacks())
             .specialSlot(getSpecialSlot())
             .voltage(V[mTier])
             .cachedRecipe(mLastRecipe)
@@ -1098,7 +1299,7 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
                 return FOUND_RECIPE_BUT_DID_NOT_MEET_REQUIREMENTS;
             }
         }
-        if (!tRecipe.isRecipeInputEqual(true, new FluidStack[] { getFillableStack() }, getAllInputs()))
+        if (!tRecipe.isRecipeInputEqual(true, getAllFillableStacks(), getAllInputs()))
             return FOUND_RECIPE_BUT_DID_NOT_MEET_REQUIREMENTS;
         for (int i = 0; i < mOutputItems.length; i++)
             if (getBaseMetaTileEntity().getRandomNumber(10000) < tRecipe.getOutputChance(i))
@@ -1115,7 +1316,14 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
                     mOutputItems[i] = null;
                 }
         }
-        mOutputFluid = tRecipe.getFluidOutput(0);
+        Arrays.fill(mOutputFluids, null);
+        if (tRecipe.mFluidOutputs != null) {
+            for (int i = 0; i < Math.min(tRecipe.mFluidOutputs.length, mOutputFluids.length); i++) {
+                FluidStack tFluid = tRecipe.mFluidOutputs[i];
+                if (tFluid != null && tFluid.amount > 0) mOutputFluids[i] = tFluid.copy();
+            }
+        }
+        mOutputFluid = mOutputFluids[0];
         if (!skipOC) {
             calculateCustomOverclock(tRecipe);
             // In case recipe is too OP for that machine
@@ -1282,20 +1490,27 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
 
     @Override
     public int getCircuitSlotY() {
-        return 63;
+        return getServiceRowY() + 1;
     }
 
     @Override
     public void addGregTechLogo(ModularWindow.Builder builder) {
+        // The logo position of the recipe map frontend belongs to the NEI template, so the machine GUI places the
+        // logo itself, using the drawable the frontend provides.
+        final IDrawable tLogo;
+        final Size tSize;
         if (getRecipeMap() != null) {
-            getRecipeMap().getFrontend()
-                .addGregTechLogo(builder, new Pos2d(0, 0));
+            BasicUIProperties tProperties = getUIProperties();
+            tLogo = tProperties.logo;
+            tSize = tProperties.logoSize;
         } else {
-            builder.widget(
-                new DrawableWidget().setDrawable(getGUITextureSet().getGregTechLogo())
-                    .setSize(17, 17)
-                    .setPos(152, 63));
+            tLogo = getGUITextureSet().getGregTechLogo();
+            tSize = new Size(17, 17);
         }
+        builder.widget(
+            new DrawableWidget().setDrawable(tLogo)
+                .setSize(tSize)
+                .setPos(152, getServiceRowY() + 1));
     }
 
     @Override
@@ -1310,7 +1525,7 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
         BasicUIProperties uiProperties = getUIProperties();
         addIOSlots(builder, uiProperties);
 
-        builder.widget(createChargerSlot(79, 62));
+        builder.widget(createChargerSlot(79, getServiceRowY()));
 
         addProgressBar(builder, uiProperties);
 
@@ -1324,21 +1539,37 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
      * Override to specify UI properties if this machine doesn't work with recipemap.
      */
     protected BasicUIProperties getUIProperties() {
+        final int tOffset = getServiceSlotYOffset();
         if (getRecipeMap() != null) {
             BasicUIProperties originalProperties = getRecipeMap().getFrontend()
                 .getUIProperties();
             return originalProperties.toBuilder()
                 .maxItemInputs(mInputSlotCount)
                 .maxItemOutputs(mOutputItems.length)
-                .maxFluidInputs(Math.min(originalProperties.maxFluidInputs, 1))
-                .maxFluidOutputs(Math.min(originalProperties.maxFluidOutputs, 1))
+                .maxFluidInputs(getFluidSlotCount())
+                .maxFluidOutputs(getFluidSlotCount())
+                // The machine GUI uses its own fluid layout: a single row of at most 3 slots. The frontend layout
+                // stays untouched, since it also describes the NEI template.
+                .itemInputPositionsGetter(this::getItemInputPositions)
+                .itemOutputPositionsGetter(this::getItemOutputPositions)
+                .fluidInputPositionsGetter(this::getFluidInputPositions)
+                .fluidOutputPositionsGetter(this::getFluidOutputPositions)
+                .specialItemPositionGetter(() -> {
+                    Pos2d tPos = originalProperties.specialItemPositionGetter.get();
+                    return new Pos2d(tPos.x, getServiceRowY());
+                })
                 .build();
         }
         return BasicUIProperties.builder()
             .maxItemInputs(mInputSlotCount)
             .maxItemOutputs(mOutputItems.length)
-            .maxFluidInputs(getCapacity() != 0 ? 1 : 0)
-            .maxFluidOutputs(0)
+            .maxFluidInputs(getFluidSlotCount())
+            .maxFluidOutputs(getFluidSlotCount())
+            .itemInputPositionsGetter(this::getItemInputPositions)
+            .itemOutputPositionsGetter(this::getItemOutputPositions)
+            .fluidInputPositionsGetter(this::getFluidInputPositions)
+            .fluidOutputPositionsGetter(this::getFluidOutputPositions)
+            .specialItemPositionGetter(() -> new Pos2d(124, getServiceRowY()))
             .build();
     }
 
@@ -1350,8 +1581,8 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
             (i, backgrounds, pos) -> builder.widget(createItemInputSlot(i, backgrounds, pos)),
             (i, backgrounds, pos) -> builder.widget(createItemOutputSlot(i, backgrounds, pos)),
             (i, backgrounds, pos) -> builder.widget(createSpecialSlot(backgrounds, pos, uiProperties)),
-            (i, backgrounds, pos) -> builder.widget(createFluidInputSlot(backgrounds, pos)),
-            (i, backgrounds, pos) -> builder.widget(createFluidOutputSlot(backgrounds, pos)),
+            (i, backgrounds, pos) -> builder.widget(createFluidInputSlot(i, backgrounds, pos)),
+            (i, backgrounds, pos) -> builder.widget(createFluidOutputSlot(i, backgrounds, pos)),
             getGUITextureSet().getItemSlot(),
             getGUITextureSet().getFluidSlot(),
             uiProperties,
@@ -1429,14 +1660,125 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
     }
 
     protected FluidSlotWidget createFluidInputSlot(IDrawable[] backgrounds, Pos2d pos) {
-        return (FluidSlotWidget) new FluidSlotWidget(fluidTank).setBackground(backgrounds)
+        return createFluidInputSlot(0, backgrounds, pos);
+    }
+
+    protected FluidSlotWidget createFluidInputSlot(int index, IDrawable[] backgrounds, Pos2d pos) {
+        return (FluidSlotWidget) new FluidSlotWidget(getFluidInputTank(index)).setBackground(backgrounds)
             .setPos(pos);
     }
 
     protected FluidSlotWidget createFluidOutputSlot(IDrawable[] backgrounds, Pos2d pos) {
-        return (FluidSlotWidget) new FluidSlotWidget(fluidOutputTank).setInteraction(true, false)
+        return createFluidOutputSlot(0, backgrounds, pos);
+    }
+
+    protected FluidSlotWidget createFluidOutputSlot(int index, IDrawable[] backgrounds, Pos2d pos) {
+        return (FluidSlotWidget) new FluidSlotWidget(getFluidOutputTank(index)).setInteraction(true, false)
             .setBackground(backgrounds)
             .setPos(pos);
+    }
+
+    /**
+     * @return amount of rows the fluid slot grid occupies, 0 if the machine has no fluid slots
+     */
+    public int getFluidSlotRows() {
+        return UIHelper.getFluidSlotRows(getFluidSlotCount());
+    }
+
+    /**
+     * @return true if the fluid slots get their own row. A single fluid slot keeps the classic layout, sharing the row
+     *         with the service widgets, so such machines look exactly like before.
+     */
+    protected boolean usesSeparateFluidRow() {
+        return getFluidSlotCount() >= 2;
+    }
+
+    /**
+     * @return true if the service widgets have to move down to keep the fluid slot row free
+     */
+    protected boolean hasShiftedServiceSlots() {
+        return getServiceSlotYOffset() != 0;
+    }
+
+    /**
+     * @return Y of the item slot block: a small offset from the top border, level with the progress bar
+     */
+    public int getItemRowY() {
+        return usesSeparateFluidRow() ? ITEM_ROW_Y : CLASSIC_ITEM_ROW_Y;
+    }
+
+    /**
+     * @return amount of rows the item slots occupy, 0 if the machine has no item slots
+     */
+    public int getItemRowCount() {
+        int tCount = Math.max(mInputSlotCount, mOutputItems.length);
+        if (tCount <= 0) return 0;
+        return tCount <= 3 ? 1 : 2;
+    }
+
+    /**
+     * @return Y of the single fluid slot row: half a slot below the item block, or the classic row for one slot
+     */
+    public int getFluidRowY() {
+        if (!usesSeparateFluidRow()) return CLASSIC_SERVICE_ROW_Y;
+        return ITEM_ROW_Y + getItemRowCount() * UIHelper.FLUID_SLOT_STEP + ROW_GAP;
+    }
+
+    /**
+     * @return Y of the service widgets: half a slot below the fluid row, but never above the classic row
+     */
+    public int getServiceRowY() {
+        if (!usesSeparateFluidRow()) return CLASSIC_SERVICE_ROW_Y;
+        return Math.max(CLASSIC_SERVICE_ROW_Y, getFluidRowY() + UIHelper.FLUID_SLOT_STEP + ROW_GAP);
+    }
+
+    /**
+     * @return vertical offset of the auto output buttons, the charger, the special slot, the circuit slot and the logo
+     */
+    protected int getServiceSlotYOffset() {
+        return getServiceRowY() - CLASSIC_SERVICE_ROW_Y;
+    }
+
+    /**
+     * @return item input positions of the machine GUI
+     */
+    public List<Pos2d> getItemInputPositions(int aCount) {
+        return usesSeparateFluidRow() ? UIHelper.getItemInputPositions(aCount, getItemRowY())
+            : UIHelper.getItemInputPositions(aCount);
+    }
+
+    /**
+     * @return item output positions of the machine GUI
+     */
+    public List<Pos2d> getItemOutputPositions(int aCount) {
+        return usesSeparateFluidRow() ? UIHelper.getItemOutputPositions(aCount, getItemRowY())
+            : UIHelper.getItemOutputPositions(aCount);
+    }
+
+    /**
+     * @return fluid input positions of the machine GUI
+     */
+    public List<Pos2d> getFluidInputPositions(int aCount) {
+        return UIHelper.getFluidInputPositions(aCount, getFluidRowY());
+    }
+
+    /**
+     * @return fluid output positions of the machine GUI
+     */
+    public List<Pos2d> getFluidOutputPositions(int aCount) {
+        return UIHelper.getFluidOutputPositions(aCount, getFluidRowY());
+    }
+
+    /**
+     * @return extra GUI height needed to fit the fluid slot row and the service row below it
+     */
+    public int getFluidSlotsExtraGUIHeight() {
+        return Math.max(0, getServiceRowY() + UIHelper.FLUID_SLOT_STEP - (CLASSIC_SERVICE_ROW_Y + UIHelper.FLUID_SLOT_STEP));
+    }
+
+    @Override
+    public int getGUIHeight() {
+        return super.getGUIHeight() + getFluidSlotsExtraGUIHeight();
     }
 
     @Override
@@ -1455,7 +1797,7 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
             .setVariableBackground(GTUITextures.BUTTON_STANDARD_TOGGLE)
             .setGTTooltip(() -> mTooltipCache.getData(ITEM_TRANSFER_TOOLTIP))
             .setTooltipShowUpDelay(TOOLTIP_DELAY)
-            .setPos(25, 62)
+            .setPos(25, getServiceRowY())
             .setSize(18, 18);
     }
 
@@ -1465,7 +1807,7 @@ public abstract class MTEBasicMachine extends MTEBasicTank implements RecipeMapW
             .setVariableBackground(GTUITextures.BUTTON_STANDARD_TOGGLE)
             .setGTTooltip(() -> mTooltipCache.getData(FLUID_TRANSFER_TOOLTIP))
             .setTooltipShowUpDelay(TOOLTIP_DELAY)
-            .setPos(7, 62)
+            .setPos(7, getServiceRowY())
             .setSize(18, 18);
     }
 

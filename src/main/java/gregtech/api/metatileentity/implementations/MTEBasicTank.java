@@ -28,6 +28,15 @@ import gregtech.api.util.GTUtility;
  */
 public abstract class MTEBasicTank extends MTETieredMachineBlock implements IAddUIWidgets {
 
+    /**
+     * Maximum number of fluid slots of a machine. The GUI lays them out in a single row of at most 3 columns.
+     */
+    public static final int MAX_FLUID_SLOTS = 3;
+    /**
+     * Distance between two neighbouring fluid slot cells in the GUI.
+     */
+    public static final int FLUID_SLOT_STEP = 18;
+
     public FluidStack mFluid;
     // Due to class initializing order, getCapacity might not work properly at this time.
     // So we pass supplier instead of current value here.
@@ -35,6 +44,21 @@ public abstract class MTEBasicTank extends MTETieredMachineBlock implements IAdd
         () -> mFluid,
         fluidStack -> mFluid = fluidStack,
         this::getRealCapacity);
+
+    /**
+     * Number of fluid slots of this machine. 1 keeps the legacy behaviour of a single input and a single output tank.
+     */
+    protected int mFluidSlotCount = 1;
+
+    /**
+     * Input tanks of the slots 1..n-1. Slot 0 is kept in {@link #mFluid} for backwards compatibility.
+     */
+    protected final FluidStack[] mExtraFillableStacks = new FluidStack[MAX_FLUID_SLOTS];
+
+    /**
+     * Output tanks of the slots 1..n-1. Slot 0 is kept in the field returned by {@link #getDrainableStack()}.
+     */
+    protected final FluidStack[] mExtraDrainableStacks = new FluidStack[MAX_FLUID_SLOTS];
 
     /**
      * @param aInvSlotCount should be 3
@@ -70,11 +94,17 @@ public abstract class MTEBasicTank extends MTETieredMachineBlock implements IAdd
     @Override
     public void saveNBTData(NBTTagCompound aNBT) {
         if (mFluid != null) aNBT.setTag("mFluid", mFluid.writeToNBT(new NBTTagCompound()));
+        for (int i = 1; i < mFluidSlotCount; i++) {
+            FluidStack tStack = mExtraFillableStacks[i - 1];
+            if (tStack != null) aNBT.setTag("mFluid" + i, tStack.writeToNBT(new NBTTagCompound()));
+        }
     }
 
     @Override
     public void loadNBTData(NBTTagCompound aNBT) {
         mFluid = FluidStack.loadFluidStackFromNBT(aNBT.getCompoundTag("mFluid"));
+        for (int i = 1; i < mFluidSlotCount; i++)
+            mExtraFillableStacks[i - 1] = FluidStack.loadFluidStackFromNBT(aNBT.getCompoundTag("mFluid" + i));
     }
 
     public abstract boolean doesFillContainers();
@@ -91,6 +121,30 @@ public abstract class MTEBasicTank extends MTETieredMachineBlock implements IAdd
      * @return If fluid amount is shown on FluidDisplayItem
      */
     public abstract boolean displaysStackSize();
+
+    /**
+     * @return amount of fluid slots shared by the input and the output side
+     */
+    public int getFluidSlotCount() {
+        return mFluidSlotCount;
+    }
+
+    /**
+     * Sets the amount of fluid slots. Has to be called from the constructor, before any NBT is loaded.
+     */
+    public void setFluidSlotCount(int aCount) {
+        int tCount = Math.min(Math.max(aCount, 0), MAX_FLUID_SLOTS);
+        // tCount == 0 means no extra slots at all, so the cleanup must start at 0, not at -1
+        for (int i = Math.max(tCount - 1, 0); i < MAX_FLUID_SLOTS; i++) {
+            mExtraFillableStacks[i] = null;
+            mExtraDrainableStacks[i] = null;
+        }
+        mFluidSlotCount = tCount;
+    }
+
+    public boolean hasFluidSlots() {
+        return mFluidSlotCount > 0;
+    }
 
     public int getInputSlot() {
         return 0;
@@ -138,11 +192,90 @@ public abstract class MTEBasicTank extends MTETieredMachineBlock implements IAdd
         return false;
     }
 
+    public FluidStack getFillableStack(int aIndex) {
+        if (aIndex <= 0) return getFillableStack();
+        if (aIndex >= mFluidSlotCount) return null;
+        return mExtraFillableStacks[aIndex - 1];
+    }
+
+    public FluidStack setFillableStack(int aIndex, FluidStack aFluid) {
+        if (aIndex <= 0) return setFillableStack(aFluid);
+        if (aIndex >= mFluidSlotCount) return null;
+        mExtraFillableStacks[aIndex - 1] = aFluid;
+        markDirtyIfPossible();
+        return aFluid;
+    }
+
+    /**
+     * Only slot 0 can be aliased with the input tank through {@link #isDrainableStackSeparate()}; the extra output
+     * slots always live in their own array, so they stay usable even if a subclass keeps the default flag.
+     */
+    public FluidStack getDrainableStack(int aIndex) {
+        if (aIndex <= 0) return getDrainableStack();
+        if (aIndex >= mFluidSlotCount) return null;
+        return mExtraDrainableStacks[aIndex - 1];
+    }
+
+    public FluidStack setDrainableStack(int aIndex, FluidStack aFluid) {
+        if (aIndex <= 0) return setDrainableStack(aFluid);
+        if (aIndex >= mFluidSlotCount) return null;
+        mExtraDrainableStacks[aIndex - 1] = aFluid;
+        markDirtyIfPossible();
+        return aFluid;
+    }
+
+    /**
+     * @return every input slot, holes included, indexed by slot number
+     */
+    public FluidStack[] getAllFillableStacks() {
+        FluidStack[] tResult = new FluidStack[mFluidSlotCount];
+        for (int i = 0; i < tResult.length; i++) tResult[i] = getFillableStack(i);
+        return tResult;
+    }
+
+    /**
+     * @return every output slot, holes included, indexed by slot number
+     */
+    public FluidStack[] getAllDrainableStacks() {
+        FluidStack[] tResult = new FluidStack[mFluidSlotCount];
+        for (int i = 0; i < tResult.length; i++) tResult[i] = getDrainableStack(i);
+        return tResult;
+    }
+
+    /** @return true if any input slot holds a non empty fluid */
+    public boolean hasFillableFluid() {
+        for (int i = 0; i < mFluidSlotCount; i++) {
+            FluidStack tStack = getFillableStack(i);
+            if (tStack != null && tStack.amount > 0) return true;
+        }
+        return false;
+    }
+
+    /** @return true if any output slot holds a non empty fluid */
+    public boolean hasDrainableFluid() {
+        for (int i = 0; i < mFluidSlotCount; i++) {
+            FluidStack tStack = getDrainableStack(i);
+            if (tStack != null && tStack.amount > 0) return true;
+        }
+        return false;
+    }
+
+    protected void markDirtyIfPossible() {
+        if (getBaseMetaTileEntity() != null) markDirty();
+    }
+
     @Override
     public void onPreTick(IGregTechTileEntity aBaseMetaTileEntity, long aTick) {
         if (aBaseMetaTileEntity.isServerSide()) {
-            if (isFluidChangingAllowed() && getFillableStack() != null && getFillableStack().amount <= 0) {
-                setFillableStack(null);
+            if (isFluidChangingAllowed()) {
+                for (int i = 0; i < mFluidSlotCount; i++) {
+                    // a consumed fluid leaves a zero amount stack behind, which would keep the slot locked for any
+                    // other fluid, since one slot may only hold one fluid type
+                    FluidStack tStack = getFillableStack(i);
+                    if (tStack != null && tStack.amount <= 0) setFillableStack(i, null);
+                    FluidStack tOutput = getDrainableStack(i);
+                    if (tOutput != null && tOutput.amount <= 0) setDrainableStack(i, null);
+                }
             }
 
             final int inputSlot = getInputSlot();
@@ -199,79 +332,105 @@ public abstract class MTEBasicTank extends MTETieredMachineBlock implements IAdd
         return getDrainableStack() != null ? getDrainableStack().amount : 0;
     }
 
+    /**
+     * A fluid type may occupy exactly one slot: if the machine already stores it, only that slot is topped up. When it
+     * is new, it takes a single free slot and never spreads over the others, so a second slot can only ever accept a
+     * different fluid.
+     */
     @Override
     public int fill(FluidStack aFluid, boolean doFill) {
         if (aFluid == null || aFluid.getFluid()
             .getID() <= 0 || aFluid.amount <= 0 || !canTankBeFilled() || !isFluidInputAllowed(aFluid)) return 0;
 
-        if (getFillableStack() == null || getFillableStack().getFluid()
-            .getID() <= 0) {
-            if (aFluid.amount <= getCapacity()) {
-                if (doFill) {
-                    setFillableStack(aFluid.copy());
-                    getBaseMetaTileEntity().markDirty();
-                }
-                return aFluid.amount;
-            }
+        int tCapacity = getCapacity();
+        if (tCapacity <= 0 || mFluidSlotCount <= 0) return 0;
+
+        // the fluid is already stored: top up its slot only
+        for (int i = 0; i < mFluidSlotCount; i++) {
+            FluidStack tStack = getFillableStack(i);
+            if (tStack == null || tStack.getFluid()
+                .getID() <= 0 || !tStack.isFluidEqual(aFluid)) continue;
+            int tSpace = tCapacity - tStack.amount;
+            if (tSpace <= 0) return 0;
+            int tMoved = Math.min(tSpace, aFluid.amount);
             if (doFill) {
-                setFillableStack(aFluid.copy());
-                getFillableStack().amount = getCapacity();
-                getBaseMetaTileEntity().markDirty();
+                tStack.amount += tMoved;
+                markDirtyIfPossible();
             }
-            return getCapacity();
+            return tMoved;
         }
 
-        if (!getFillableStack().isFluidEqual(aFluid)) return 0;
-
-        int space = getCapacity() - getFillableStack().amount;
-        if (aFluid.amount <= space) {
+        // new fluid: take the first free slot, but exactly one
+        for (int i = 0; i < mFluidSlotCount; i++) {
+            FluidStack tStack = getFillableStack(i);
+            if (tStack != null && tStack.getFluid()
+                .getID() > 0) continue;
+            int tMoved = Math.min(tCapacity, aFluid.amount);
             if (doFill) {
-                getFillableStack().amount += aFluid.amount;
-                getBaseMetaTileEntity().markDirty();
+                FluidStack tNew = aFluid.copy();
+                tNew.amount = tMoved;
+                setFillableStack(i, tNew);
+                markDirtyIfPossible();
             }
-            return aFluid.amount;
+            return tMoved;
         }
-        if (doFill) getFillableStack().amount = getCapacity();
-        return space;
+
+        return 0;
     }
 
     @Override
     public FluidStack drain(int maxDrain, boolean doDrain) {
-        if (getDrainableStack() == null || !canTankBeEmptied()) return null;
-        if (getDrainableStack().amount <= 0 && isFluidChangingAllowed()) {
-            setDrainableStack(null);
-            getBaseMetaTileEntity().markDirty();
+        if (!canTankBeEmptied()) return null;
+        for (int i = 0; i < mFluidSlotCount; i++) {
+            FluidStack tDrained = drainSlot(i, maxDrain, doDrain);
+            if (tDrained != null) return tDrained;
+        }
+        return null;
+    }
+
+    /**
+     * Drains the given output slot only.
+     */
+    public FluidStack drainSlot(int aIndex, int maxDrain, boolean doDrain) {
+        FluidStack tStack = getDrainableStack(aIndex);
+        if (tStack == null) return null;
+
+        if (tStack.amount <= 0) {
+            if (isFluidChangingAllowed()) {
+                setDrainableStack(aIndex, null);
+                markDirtyIfPossible();
+            }
             return null;
         }
 
-        int used = maxDrain;
-        if (getDrainableStack().amount < used) used = getDrainableStack().amount;
+        int tUsed = Math.min(maxDrain, tStack.amount);
+        FluidStack tDrained = tStack.copy();
+        tDrained.amount = tUsed;
 
         if (doDrain) {
-            getDrainableStack().amount -= used;
-            getBaseMetaTileEntity().markDirty();
+            tStack.amount -= tUsed;
+            if (tStack.amount <= 0 && isFluidChangingAllowed()) setDrainableStack(aIndex, null);
+            markDirtyIfPossible();
         }
 
-        FluidStack drained = getDrainableStack().copy();
-        drained.amount = used;
-
-        if (getDrainableStack().amount <= 0 && isFluidChangingAllowed()) {
-            setDrainableStack(null);
-            getBaseMetaTileEntity().markDirty();
-        }
-
-        return drained;
+        return tDrained;
     }
 
     @Override
     public FluidTankInfo[] getTankInfo(ForgeDirection side) {
         if (getCapacity() <= 0 && !getBaseMetaTileEntity().hasSteamEngineUpgrade()) return new FluidTankInfo[] {};
-        if (isDrainableStackSeparate()) {
-            return new FluidTankInfo[] { new FluidTankInfo(getFillableStack(), getCapacity()),
-                new FluidTankInfo(getDrainableStack(), getCapacity()) };
-        } else {
+        if (mFluidSlotCount <= 1) {
+            if (isDrainableStackSeparate()) {
+                return new FluidTankInfo[] { new FluidTankInfo(getFillableStack(), getCapacity()),
+                    new FluidTankInfo(getDrainableStack(), getCapacity()) };
+            }
             return new FluidTankInfo[] { new FluidTankInfo(this) };
         }
+        FluidTankInfo[] tInfo = new FluidTankInfo[mFluidSlotCount * (isDrainableStackSeparate() ? 2 : 1)];
+        for (int i = 0; i < mFluidSlotCount; i++) tInfo[i] = new FluidTankInfo(getFillableStack(i), getCapacity());
+        if (isDrainableStackSeparate()) for (int i = 0; i < mFluidSlotCount; i++)
+            tInfo[mFluidSlotCount + i] = new FluidTankInfo(getDrainableStack(i), getCapacity());
+        return tInfo;
     }
 
     @Override

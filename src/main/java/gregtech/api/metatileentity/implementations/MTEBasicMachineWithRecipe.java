@@ -84,6 +84,30 @@ public class MTEBasicMachineWithRecipe extends MTEBasicMachine {
     public MTEBasicMachineWithRecipe(int aID, String aName, String aNameRegional, int aTier, String[] aDescription,
         RecipeMap<?> aRecipes, int aInputSlots, int aOutputSlots, int aTankCapacity, ResourceLocation aSound,
         SpecialEffects aSpecialEffect, String aOverlays, Object[] aRecipe) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            aDescription,
+            aRecipes,
+            aInputSlots,
+            aOutputSlots,
+            aTankCapacity,
+            aTankCapacity > 0 ? 1 : 0,
+            aSound,
+            aSpecialEffect,
+            aOverlays,
+            aRecipe);
+    }
+
+    /**
+     * Registers machine with multi-line descriptions, specific tank capacity, the given amount of fluid slots and a
+     * sound specified by ResourceLocation.
+     */
+    public MTEBasicMachineWithRecipe(int aID, String aName, String aNameRegional, int aTier, String[] aDescription,
+        RecipeMap<?> aRecipes, int aInputSlots, int aOutputSlots, int aTankCapacity, int aFluidSlotCount,
+        ResourceLocation aSound, SpecialEffects aSpecialEffect, String aOverlays, Object[] aRecipe) {
         super(
             aID,
             aName,
@@ -167,6 +191,7 @@ public class MTEBasicMachineWithRecipe extends MTEBasicMachine {
                     .glow()
                     .build()));
         this.mTankCapacity = aTankCapacity;
+        this.setFluidSlotCount(aTankCapacity > 0 ? aFluidSlotCount : 0);
         this.mSpecialEffect = aSpecialEffect;
         this.mRecipes = aRecipes;
         this.mSoundResourceLocation = aSound;
@@ -526,11 +551,149 @@ public class MTEBasicMachineWithRecipe extends MTEBasicMachine {
     public MTEBasicMachineWithRecipe(String aName, int aTier, String[] aDescription, RecipeMap<?> aRecipes,
         int aInputSlots, int aOutputSlots, int aTankCapacity, int aAmperage, ITexture[][][] aTextures,
         ResourceLocation aSound, SpecialEffects aSpecialEffect) {
+        this(
+            aName,
+            aTier,
+            aDescription,
+            aRecipes,
+            aInputSlots,
+            aOutputSlots,
+            aTankCapacity,
+            aTankCapacity > 0 ? 1 : 0,
+            aAmperage,
+            aTextures,
+            aSound,
+            aSpecialEffect);
+    }
+
+    /**
+     * For {@link #newMetaEntity}.
+     */
+    public MTEBasicMachineWithRecipe(String aName, int aTier, String[] aDescription, RecipeMap<?> aRecipes,
+        int aInputSlots, int aOutputSlots, int aTankCapacity, int aFluidSlotCount, int aAmperage,
+        ITexture[][][] aTextures, ResourceLocation aSound, SpecialEffects aSpecialEffect) {
         super(aName, aTier, aAmperage, aDescription, aTextures, aInputSlots, aOutputSlots);
         this.mTankCapacity = aTankCapacity;
+        this.setFluidSlotCount(aTankCapacity > 0 ? aFluidSlotCount : 0);
         this.mSpecialEffect = aSpecialEffect;
         this.mRecipes = aRecipes;
         this.mSoundResourceLocation = aSound;
+    }
+
+    /**
+     * Registers machine with single-line description, auto-scaled fluid tank and the given amount of fluid slots.
+     */
+    public MTEBasicMachineWithRecipe(int aID, String aName, String aNameRegional, int aTier, String aDescription,
+        RecipeMap<?> aRecipes, int aInputSlots, int aOutputSlots, boolean usesFluids, int aFluidSlotCount,
+        SoundResource aSound, SpecialEffects aSpecialEffect, String aOverlays, Object[] aRecipe) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            new String[] { aDescription },
+            aRecipes,
+            aInputSlots,
+            aOutputSlots,
+            usesFluids ? getCapacityForTier(aTier) : 0,
+            aFluidSlotCount,
+            aSound.resourceLocation,
+            aSpecialEffect,
+            aOverlays,
+            aRecipe);
+    }
+
+    /**
+     * Registers machine with single-line description, specific tank capacity and the given amount of fluid slots.
+     */
+    public MTEBasicMachineWithRecipe(int aID, String aName, String aNameRegional, int aTier, String aDescription,
+        RecipeMap<?> aRecipes, int aInputSlots, int aOutputSlots, int aTankCapacity, int aFluidSlotCount,
+        SoundResource aSound, SpecialEffects aSpecialEffect, String aOverlays, Object[] aRecipe) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            new String[] { aDescription },
+            aRecipes,
+            aInputSlots,
+            aOutputSlots,
+            aTankCapacity,
+            aFluidSlotCount,
+            aSound.resourceLocation,
+            aSpecialEffect,
+            aOverlays,
+            aRecipe);
+    }
+
+    /**
+     * Registers machine with multi-line descriptions, auto-scaled fluid tank and the given amount of fluid slots.
+     */
+    public MTEBasicMachineWithRecipe(int aID, String aName, String aNameRegional, int aTier, String[] aDescription,
+        RecipeMap<?> aRecipes, int aInputSlots, int aOutputSlots, boolean usesFluids, int aFluidSlotCount,
+        SoundResource aSound, SpecialEffects aSpecialEffect, String aOverlays, Object[] aRecipe) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            aDescription,
+            aRecipes,
+            aInputSlots,
+            aOutputSlots,
+            usesFluids ? getCapacityForTier(aTier) : 0,
+            aFluidSlotCount,
+            aSound.resourceLocation,
+            aSpecialEffect,
+            aOverlays,
+            aRecipe);
+    }
+
+    /**
+     * Registers machine with multi-line descriptions, specific tank capacity and the given amount of fluid slots.
+     */
+    public MTEBasicMachineWithRecipe(int aID, String aName, String aNameRegional, int aTier, String[] aDescription,
+        RecipeMap<?> aRecipes, int aInputSlots, int aOutputSlots, int aTankCapacity, int aFluidSlotCount,
+        SoundResource aSound, SpecialEffects aSpecialEffect, String aOverlays, Object[] aRecipe) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            aDescription,
+            aRecipes,
+            aInputSlots,
+            aOutputSlots,
+            aTankCapacity,
+            aFluidSlotCount,
+            aSound.resourceLocation,
+            aSpecialEffect,
+            aOverlays,
+            aRecipe);
+    }
+
+    /**
+     * Registers machine with single-line description, specific tank capacity, the given amount of fluid slots and a
+     * sound specified by ResourceLocation.
+     */
+    public MTEBasicMachineWithRecipe(int aID, String aName, String aNameRegional, int aTier, String aDescription,
+        RecipeMap<?> aRecipes, int aInputSlots, int aOutputSlots, int aTankCapacity, int aFluidSlotCount,
+        ResourceLocation aSound, SpecialEffects aSpecialEffect, String aOverlays, Object[] aRecipe) {
+        this(
+            aID,
+            aName,
+            aNameRegional,
+            aTier,
+            new String[] { aDescription },
+            aRecipes,
+            aInputSlots,
+            aOutputSlots,
+            aTankCapacity,
+            aFluidSlotCount,
+            aSound,
+            aSpecialEffect,
+            aOverlays,
+            aRecipe);
     }
 
     @Override
@@ -543,6 +706,7 @@ public class MTEBasicMachineWithRecipe extends MTEBasicMachine {
             this.mInputSlotCount,
             this.mOutputItems == null ? 0 : this.mOutputItems.length,
             this.mTankCapacity,
+            this.getFluidSlotCount(),
             this.mAmperage,
             this.mTextures,
             this.mSoundResourceLocation,
@@ -572,12 +736,12 @@ public class MTEBasicMachineWithRecipe extends MTEBasicMachine {
                 return false;
             }
             case 1 -> {
-                if (this.getFillableStack() == null) return this.getRecipeMap()
+                if (!this.hasFillableFluid()) return this.getRecipeMap()
                     .containsInput(aStack);
                 else return this.getRecipeMap()
                     .findRecipeQuery()
                     .items(appendSelectedCircuit(aStack))
-                    .fluids(this.getFillableStack())
+                    .fluids(this.getAllFillableStacks())
                     .specialSlot(this.getSpecialSlot())
                     .voltage(V[this.mTier])
                     .cachedRecipe(this.mLastRecipe)
@@ -596,7 +760,7 @@ public class MTEBasicMachineWithRecipe extends MTEBasicMachine {
                                 .items(
                                     aIndex == this.getInputSlot() ? appendSelectedCircuit(aStack, this.getInputAt(1))
                                         : appendSelectedCircuit(this.getInputAt(0), aStack))
-                                .fluids(this.getFillableStack())
+                                .fluids(this.getAllFillableStacks())
                                 .specialSlot(this.getSpecialSlot())
                                 .voltage(V[this.mTier])
                                 .cachedRecipe(this.mLastRecipe)

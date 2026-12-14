@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Optional;
 
+import gregtech.api.recipe.maps.*;
 import net.minecraft.init.Blocks;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -45,32 +46,6 @@ import gregtech.api.enums.TierEU;
 import gregtech.api.gui.modularui.GTUITextures;
 import gregtech.api.interfaces.IRecipeMap;
 import gregtech.api.objects.ItemData;
-import gregtech.api.recipe.maps.AssemblerBackend;
-import gregtech.api.recipe.maps.AssemblyLineFrontend;
-import gregtech.api.recipe.maps.DistillationTowerFrontend;
-import gregtech.api.recipe.maps.FluidCannerBackend;
-import gregtech.api.recipe.maps.FluidOnlyFrontend;
-import gregtech.api.recipe.maps.FormingPressBackend;
-import gregtech.api.recipe.maps.FuelBackend;
-import gregtech.api.recipe.maps.FurnaceBackend;
-import gregtech.api.recipe.maps.LargeBoilerFuelBackend;
-import gregtech.api.recipe.maps.LargeBoilerFuelFrontend;
-import gregtech.api.recipe.maps.LargeNEIFrontend;
-import gregtech.api.recipe.maps.MicrowaveBackend;
-import gregtech.api.recipe.maps.OilCrackerBackend;
-import gregtech.api.recipe.maps.PrinterBackend;
-import gregtech.api.recipe.maps.PurificationUnitClarifierFrontend;
-import gregtech.api.recipe.maps.PurificationUnitFlocculatorFrontend;
-import gregtech.api.recipe.maps.PurificationUnitLaserFrontend;
-import gregtech.api.recipe.maps.PurificationUnitOzonationFrontend;
-import gregtech.api.recipe.maps.PurificationUnitParticleExtractorFrontend;
-import gregtech.api.recipe.maps.PurificationUnitPhAdjustmentFrontend;
-import gregtech.api.recipe.maps.PurificationUnitPlasmaHeaterFrontend;
-import gregtech.api.recipe.maps.RecyclerBackend;
-import gregtech.api.recipe.maps.ReplicatorBackend;
-import gregtech.api.recipe.maps.SpaceProjectFrontend;
-import gregtech.api.recipe.maps.TranscendentPlasmaMixerFrontend;
-import gregtech.api.recipe.maps.UnpackagerBackend;
 import gregtech.api.recipe.metadata.CompressionTierKey;
 import gregtech.api.recipe.metadata.PCBFactoryTierKey;
 import gregtech.api.recipe.metadata.PurificationPlantBaseChanceKey;
@@ -778,7 +753,7 @@ public final class RecipeMaps {
      */
     public static final RecipeMap<RecipeMapBackend> chemicalReactorRecipes = RecipeMapBuilder
         .of("gt.recipe.chemicalreactor")
-        .maxIO(2, 2, 1, 1)
+        .maxIO(2, 2, 3, 3)
         .slotOverlays((index, isFluid, isOutput, isSpecial) -> {
             if (isFluid) {
                 if (isOutput) {
@@ -796,6 +771,7 @@ public final class RecipeMaps {
             }
         })
         .progressBar(GTUITextures.PROGRESSBAR_ARROW_MULTIPLE)
+        .frontend(MediumNEIFrontend::new)
         .disableOptimize()
         .build();
     /**

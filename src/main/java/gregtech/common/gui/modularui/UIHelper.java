@@ -21,6 +21,28 @@ import gregtech.api.util.MethodsReturnNonnullByDefault;
 public class UIHelper {
 
     /**
+     * Fluid slots are laid out in a single row of at most 3 columns.
+     */
+    public static final int FLUID_SLOT_MAX_COLUMNS = 3;
+    public static final int FLUID_SLOT_MAX_ROWS = 1;
+    /**
+     * Step of the fluid slot grid.
+     */
+    public static final int FLUID_SLOT_STEP = 18;
+    /**
+     * Y of the fluid slot row. Fluid slots always stay on the classic bottom row, in a single line of at most 3 slots.
+     */
+    public static final int FLUID_SLOT_ROW_Y = 62;
+    /**
+     * Right edge of the input block; the block grows leftwards from here.
+     */
+    public static final int FLUID_INPUT_RIGHT_X = 70;
+    /**
+     * Left edge of the output block; the block grows rightwards from here.
+     */
+    public static final int FLUID_OUTPUT_LEFT_X = 106;
+
+    /**
      * Iterates over candidates for slot placement.
      */
     @SuppressWarnings("SimplifyStreamApiCallChains")
@@ -110,6 +132,48 @@ public class UIHelper {
     }
 
     /**
+     * @return Display positions for GUI, including border (18x18 size), starting at the given Y
+     */
+    public static List<Pos2d> getItemInputPositions(int itemInputCount, int yOrigin) {
+        return switch (itemInputCount) {
+            case 0 -> Collections.emptyList();
+            case 1 -> getGridPositions(1, 52, yOrigin, 1, 1);
+            case 2 -> getGridPositions(2, 34, yOrigin, 2, 1);
+            case 3 -> getGridPositions(3, 16, yOrigin, 3, 1);
+            case 4 -> getGridPositions(4, 34, yOrigin, 2, 2);
+            default -> getGridPositions(itemInputCount, 16, yOrigin, 3);
+        };
+    }
+
+    /**
+     * @return Display positions for GUI, including border (18x18 size), starting at the given Y
+     */
+    public static List<Pos2d> getItemOutputPositions(int itemOutputCount, int yOrigin) {
+        return switch (itemOutputCount) {
+            case 0 -> Collections.emptyList();
+            case 1 -> getGridPositions(1, 106, yOrigin, 1, 1);
+            case 2 -> getGridPositions(2, 106, yOrigin, 2, 1);
+            case 3 -> getGridPositions(3, 106, yOrigin, 3, 1);
+            case 4 -> getGridPositions(4, 106, yOrigin, 2, 2);
+            default -> getGridPositions(itemOutputCount, 106, yOrigin, 3);
+        };
+    }
+
+    /**
+     * @return Display positions for GUI, including border (18x18 size), starting at the given Y
+     */
+    public static List<Pos2d> getFluidInputPositions(int fluidInputCount, int yOrigin) {
+        return getFluidGridPositions(fluidInputCount, yOrigin, true);
+    }
+
+    /**
+     * @return Display positions for GUI, including border (18x18 size), starting at the given Y
+     */
+    public static List<Pos2d> getFluidOutputPositions(int fluidOutputCount, int yOrigin) {
+        return getFluidGridPositions(fluidOutputCount, yOrigin, false);
+    }
+
+    /**
      * @return Display position for GUI, including border (18x18 size)
      */
     public static Pos2d getSpecialItemPosition() {
@@ -117,30 +181,47 @@ public class UIHelper {
     }
 
     /**
+     * Amount of columns the fluid slot row uses for the given amount of slots.
+     */
+    public static int getFluidSlotColumns(int fluidCount) {
+        if (fluidCount <= 0) return 0;
+        return Math.min(fluidCount, FLUID_SLOT_MAX_COLUMNS);
+    }
+
+    /**
+     * Amount of rows the fluid slot row uses for the given amount of slots. Fluid slots never wrap, so this is 1.
+     */
+    public static int getFluidSlotRows(int fluidCount) {
+        return fluidCount <= 0 ? 0 : FLUID_SLOT_MAX_ROWS;
+    }
+
+    /**
+     * @return extra height the GUI needs to fit the shifted service widgets
+     */
+    public static int getFluidSlotsExtraHeight(int fluidCount) {
+        // with two or more fluid slots the service widgets move one row down, which the window has to accommodate
+        return fluidCount <= 1 ? 0 : FLUID_SLOT_STEP;
+    }
+
+    /**
      * @return Display positions for GUI, including border (18x18 size)
      */
     public static List<Pos2d> getFluidInputPositions(int fluidInputCount) {
-        List<Pos2d> results = new ArrayList<>();
-        int base = Math.max(70 - (fluidInputCount * 18), 16);
-        int x = 0;
-        for (int i = 0; i < fluidInputCount; i++) {
-            results.add(new Pos2d(base + x, 62));
-            x += 18;
-        }
-        return results;
+        return getFluidGridPositions(fluidInputCount, FLUID_SLOT_ROW_Y, true);
     }
 
     /**
      * @return Display positions for GUI, including border (18x18 size)
      */
     public static List<Pos2d> getFluidOutputPositions(int fluidOutputCount) {
-        List<Pos2d> results = new ArrayList<>();
-        int x = 106;
-        for (int i = 0; i < fluidOutputCount; i++) {
-            results.add(new Pos2d(x, 62));
-            x += 18;
-        }
-        return results;
+        return getFluidGridPositions(fluidOutputCount, FLUID_SLOT_ROW_Y, false);
+    }
+
+    private static List<Pos2d> getFluidGridPositions(int aCount, int aYOrigin, boolean aInput) {
+        if (aCount <= 0) return Collections.emptyList();
+        int tColumns = getFluidSlotColumns(aCount);
+        int tXOrigin = aInput ? FLUID_INPUT_RIGHT_X - tColumns * FLUID_SLOT_STEP : FLUID_OUTPUT_LEFT_X;
+        return getGridPositions(aCount, tXOrigin, aYOrigin, tColumns, FLUID_SLOT_MAX_ROWS);
     }
 
     public static List<Pos2d> getGridPositions(int totalCount, int xOrigin, int yOrigin, int xDirMaxCount,

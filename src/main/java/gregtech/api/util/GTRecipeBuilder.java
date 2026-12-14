@@ -1,21 +1,17 @@
 package gregtech.api.util;
 
 import static gregtech.api.util.GTRecipeMapUtil.SPECIAL_VALUE_ALIASES;
+import static gregtech.api.util.GTRecipeMapUtil.convertCellToFluid;
 import static gregtech.api.util.GTUtility.copyFluidArray;
 import static gregtech.api.util.GTUtility.copyItemArray;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import gregtech.api.recipe.RecipeMaps;
 import net.minecraft.item.ItemStack;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fluids.FluidStack;
@@ -947,11 +943,71 @@ public class GTRecipeBuilder {
         recipe.mSpecialValue = specialValue;
     }
 
+    /**
+     * Наборы сигнатур уже добавленных рецептов, по одному на каждую хим. карту.
+     * Раздельные наборы нужны потому, что один и тот же рецепт попадает и
+     * в singleblock, и в multiblock — общий set заблокировал бы второй.
+     */
+    private static final Map<IRecipeMap, Set<String>> CHEM_DEDUP = new HashMap<>();
+
     public Collection<GTRecipe> addTo(IRecipeMap recipeMap) {
         if (skip) {
             return Collections.emptyList();
         }
+
+        if (recipeMap == RecipeMaps.chemicalReactorRecipes
+            || recipeMap == RecipeMaps.multiblockChemicalReactorRecipes) {
+
+            // 1) Капсулы -> жидкости. Идемпотентно: если капсул уже нет — no-op,
+            //    поэтому повторный проход по тому же билдеру безопасен.
+            convertCellToFluid(this, false);
+
+            // 2) Дедуп по содержимому, без config-схемы (иначе перестановки
+            //    cell/fluid со схемами 0..N не схлопнутся в один рецепт).
+            String sig = chemicalSignature(this);
+            Set<String> seen = CHEM_DEDUP.computeIfAbsent(recipeMap, k -> new HashSet<>());
+            if (!seen.add(sig)) {
+                return Collections.emptyList();
+            }
+        }
+
         return recipeMap.doAdd(this);
+    }
+
+    private static String chemicalSignature(GTRecipeBuilder b) {
+        StringBuilder sb = new StringBuilder();
+
+        Arrays.stream(b.getFluidInputs())
+            .filter(Objects::nonNull)
+            .map(f -> f.getFluid().getName() + "x" + f.amount)
+            .sorted()
+            .forEach(s -> sb.append(s).append('|'));
+        sb.append('#');
+
+        // Config-схема исключена намеренно: она различала перестановки
+        // cell/fluid, которые после cellToFluid дают один и тот же набор.
+        Arrays.stream(b.getItemInputsBasic())
+            .filter(Objects::nonNull)
+            .filter(s -> !GTUtility.isAnyIntegratedCircuit(s))
+            .map(s -> s.getUnlocalizedName() + ":" + s.getItemDamage() + "x" + s.stackSize)
+            .sorted()
+            .forEach(s -> sb.append(s).append('|'));
+        sb.append('#');
+
+        Arrays.stream(b.getFluidOutputs())
+            .filter(Objects::nonNull)
+            .map(f -> f.getFluid().getName() + "x" + f.amount)
+            .sorted()
+            .forEach(s -> sb.append(s).append('|'));
+        sb.append('#');
+
+        Arrays.stream(b.getItemOutputs())
+            .filter(Objects::nonNull)
+            .map(s -> s.getUnlocalizedName() + ":" + s.getItemDamage() + "x" + s.stackSize)
+            .sorted()
+            .forEach(s -> sb.append(s).append('|'));
+
+        return sb.toString();
     }
 
     public GTRecipeBuilder reset() {

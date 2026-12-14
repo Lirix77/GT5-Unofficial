@@ -1,7 +1,6 @@
 package gregtech.api.util;
 
 import static gregtech.api.recipe.RecipeMaps.scannerFakeRecipes;
-import static gregtech.api.util.GTRecipeMapUtil.convertCellToFluid;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -274,22 +273,12 @@ public class GTRecipeConstants {
     /**
      * Add a chemical reactor recipe to both LCR and singleblocks.
      */
-    public static final IRecipeMap UniversalChemical = IRecipeMap.newRecipeMap(builder -> {
-        for (ItemStack input : builder.getItemInputsBasic()) {
-            // config >= 10 -> this is a special chemical recipe that output fluid/canned fluid variant.
-            // it doesn't belong to multiblocks
-            if (GTUtility.isAnyIntegratedCircuit(input) && input.getItemDamage() >= 10) {
-                return builder.addTo(RecipeMaps.chemicalReactorRecipes);
-            }
-        }
-        return GTUtility.concat(
-            builder.copy()
-                .addTo(RecipeMaps.chemicalReactorRecipes),
-            convertCellToFluid(builder, false)
-                // LCR does not need cleanroom.
-                .metadata(CLEANROOM, false)
-                .addTo(RecipeMaps.multiblockChemicalReactorRecipes));
-    });
+    public static final IRecipeMap UniversalChemical = IRecipeMap.newRecipeMap(builder -> GTUtility.concat(
+        builder.copy()
+            .addTo(RecipeMaps.chemicalReactorRecipes),
+        builder.copy()
+            .metadata(CLEANROOM, false)
+            .addTo(RecipeMaps.multiblockChemicalReactorRecipes)));
 
     /**
      * Adds an engraver recipe that might use purified water. Still added to the regular recipemap if it ends up not
