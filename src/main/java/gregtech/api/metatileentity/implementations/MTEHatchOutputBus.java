@@ -31,6 +31,7 @@ import gregtech.api.metatileentity.MetaTileEntity;
 import gregtech.api.render.TextureFactory;
 import gregtech.api.util.GTUtility;
 import gregtech.api.util.extensions.ArrayExt;
+import gregtech.common.tileentities.machines.RecipeCheckReason;
 
 public class MTEHatchOutputBus extends MTEHatch implements IAddUIWidgets, IItemLockable, IDataCopyable {
 
@@ -38,6 +39,10 @@ public class MTEHatchOutputBus extends MTEHatch implements IAddUIWidgets, IItemL
     private static final String LOCKED_ITEM_NBT_KEY = "lockedItem";
 
     protected ItemStack lockedItem = null;
+
+    // PORTED #7185: item count seen on the previous tick, used to notice that space was freed
+    protected long lastSeenOutputAmount = 0;
+    protected boolean outputAmountInitialised = false;
 
     public MTEHatchOutputBus(int aID, String aName, String aNameRegional, int aTier) {
         this(aID, aName, aNameRegional, aTier, getSlots(aTier));
@@ -254,6 +259,10 @@ public class MTEHatchOutputBus extends MTEHatch implements IAddUIWidgets, IItemL
                     if (mInventory[i] != null && mInventory[i].stackSize <= 0) mInventory[i] = null;
             }
         }
+        // PORTED #7185: must run after the auto-eject above, so a same-tick drain is still noticed
+        if (aBaseMetaTileEntity.isServerSide()) {
+            updateWatchers();
+        }
     }
 
     @Override
@@ -316,5 +325,35 @@ public class MTEHatchOutputBus extends MTEHatch implements IAddUIWidgets, IItemL
     @Override
     public boolean acceptsItemLock() {
         return true;
+    }
+
+    // --- PORTED #7185: watcher support --------------------------------------------------
+
+    /**
+     * Output buses care about items leaving, which frees space for the controller to push another recipe's output.
+     * Growth is ignored on purpose: it happens on every completed recipe and the controller already re-checks
+     * on its own schedule at that point.
+     */
+    @Override
+    protected void updateWatchers() {
+        if (watchersIsEmpty()) return;
+
+        long amount = 0;
+        for (int i = 0, size = getSizeInventory(); i < size; i++) {
+            ItemStack stack = getStackInSlot(i);
+            if (stack != null) amount += stack.stackSize;
+        }
+
+        if (!outputAmountInitialised) {
+            outputAmountInitialised = true;
+            lastSeenOutputAmount = amount;
+            return;
+        }
+        if (amount < lastSeenOutputAmount) {
+            lastSeenOutputAmount = amount;
+            notifyWatchers(RecipeCheckReason.IMMEDIATE);
+            return;
+        }
+        lastSeenOutputAmount = amount;
     }
 }

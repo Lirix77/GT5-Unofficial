@@ -37,8 +37,10 @@ import gregtech.api.util.GTOreDictUnificator;
 import gregtech.api.util.GTTooltipDataCache;
 import gregtech.api.util.GTUtility;
 import gregtech.api.util.extensions.ArrayExt;
+import gregtech.common.tileentities.machines.ISmartInputHatch;
 
-public class MTEHatchInputBus extends MTEHatch implements IConfigurationCircuitSupport, IAddUIWidgets {
+public class MTEHatchInputBus extends MTEHatch implements IConfigurationCircuitSupport, IAddUIWidgets,
+    ISmartInputHatch {
 
     private static final String SORTING_MODE_TOOLTIP = "GT5U.machines.sorting_mode.tooltip";
     private static final String ONE_STACK_LIMIT_TOOLTIP = "GT5U.machines.one_stack_limit.tooltip";
@@ -49,6 +51,10 @@ public class MTEHatchInputBus extends MTEHatch implements IConfigurationCircuitS
     public boolean disableFilter = true;
     public boolean disableLimited = true;
     private int uiButtonCount = 0;
+
+    protected long lastSeenItemAmount = 0;
+    protected boolean itemAmountInitialised = false;
+    protected int lastSeenCircuit = -1;
 
     public MTEHatchInputBus(int id, String name, String nameRegional, int tier) {
         this(id, name, nameRegional, tier, getSlots(tier) + 1);
@@ -311,5 +317,61 @@ public class MTEHatchInputBus extends MTEHatch implements IConfigurationCircuitS
             .setPos(7 + (uiButtonCount++ * BUTTON_SIZE), 62)
             .setSize(BUTTON_SIZE, BUTTON_SIZE)
             .setGTTooltip(tooltipDataSupplier);
+    }
+
+    @Override
+    public boolean doFastRecipeCheck() {
+        return true;
+    }
+
+    @Override
+    public boolean justUpdated() {
+        return false;
+    }
+
+    /**
+     * Sum of item stack sizes, excluding the ghost circuit slot (its stack size is zero anyway).
+     */
+    protected long computeContentAmount() {
+        long amount = 0;
+        final int circuitSlot = getCircuitSlot();
+        final int size = getSizeInventory();
+        for (int i = 0; i < size; i++) {
+            if (i == circuitSlot) continue;
+            ItemStack stack = getStackInSlot(i);
+            if (stack != null) amount += stack.stackSize;
+        }
+        return amount;
+    }
+
+    /**
+     * Ghost circuit setting, or -1 when absent. Read from the slot rather than the field so it also catches
+     * changes made through automation.
+     */
+    protected int readCircuitSetting() {
+        final int circuitSlot = getCircuitSlot();
+        if (circuitSlot < 0 || circuitSlot >= getSizeInventory()) return -1;
+        ItemStack circuit = getStackInSlot(circuitSlot);
+        if (circuit == null) return -1;
+        return circuit.getItemDamage();
+    }
+
+    @Override
+    protected void updateWatchers() {
+        final long amount = computeContentAmount();
+        final int circuit = readCircuitSetting();
+
+        if (!itemAmountInitialised) {
+            itemAmountInitialised = true;
+            lastSeenItemAmount = amount;
+            lastSeenCircuit = circuit;
+            return;
+        }
+
+        if (amount > lastSeenItemAmount || circuit != lastSeenCircuit) {
+            notifyWatchers();
+        }
+        lastSeenItemAmount = amount;
+        lastSeenCircuit = circuit;
     }
 }

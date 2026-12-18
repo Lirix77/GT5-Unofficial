@@ -39,12 +39,17 @@ import gregtech.api.render.TextureFactory;
 import gregtech.api.util.GTModHandler;
 import gregtech.api.util.GTUtility;
 import gregtech.common.gui.modularui.widget.FluidLockWidget;
+import gregtech.common.tileentities.machines.RecipeCheckReason;
 
 public class MTEHatchOutput extends MTEHatch implements IFluidStore, IFluidLockable, IAddUIWidgets {
 
     private String lockedFluidName = null;
     private WeakReference<EntityPlayer> playerThatLockedfluid = null;
     public byte mMode = 0;
+
+    // fluid amount seen on the previous tick, used to notice that space was freed
+    protected long lastSeenOutputAmount = 0;
+    protected boolean outputAmountInitialised = false;
 
     public MTEHatchOutput(int aID, String aName, String aNameRegional, int aTier) {
         super(
@@ -136,6 +141,10 @@ public class MTEHatchOutput extends MTEHatch implements IFluidStore, IFluidLocka
                     Math.max(1, mFluid.amount),
                     null);
             }
+        }
+        // PORTED #7185: must run after the auto-eject above, so a same-tick drain is still noticed
+        if (aBaseMetaTileEntity.isServerSide()) {
+            updateWatchers();
         }
     }
 
@@ -489,5 +498,30 @@ public class MTEHatchOutput extends MTEHatch implements IFluidStore, IFluidLocka
                 .setMaxWidth(65)
                 .setPos(101, 30))
             .widget(new FakeSyncWidget.ByteSyncer(() -> mMode, val -> mMode = val));
+    }
+
+    // --- PORTED #7185: watcher support --------------------------------------------------
+
+    /**
+     * Output hatches care about the opposite of input hatches: what matters is fluid leaving, which frees space
+     * for the controller to push another recipe's output. A drain is always worth an immediate check, hence
+     * {@link RecipeCheckReason#IMMEDIATE} rather than the throttled variant used by the stocking hatches.
+     */
+    @Override
+    protected void updateWatchers() {
+        if (watchersIsEmpty()) return;
+
+        final long amount = getFluidAmount();
+        if (!outputAmountInitialised) {
+            outputAmountInitialised = true;
+            lastSeenOutputAmount = amount;
+            return;
+        }
+        if (amount < lastSeenOutputAmount) {
+            lastSeenOutputAmount = amount;
+            notifyWatchers(RecipeCheckReason.IMMEDIATE);
+            return;
+        }
+        lastSeenOutputAmount = amount;
     }
 }

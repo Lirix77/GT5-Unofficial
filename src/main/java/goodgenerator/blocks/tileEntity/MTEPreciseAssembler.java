@@ -183,10 +183,7 @@ public class MTEPreciseAssembler extends MTEExtendedPowerMultiBlockBase<MTEPreci
             return false;
         }
         if (aMetaTileEntity instanceof ISmartInputHatch hatch) {
-            // Only add them to be iterated if enabled for performance reasons
-            if (hatch.doFastRecipeCheck()) {
-                mSmartInputHatches.add(hatch);
-            }
+            mSmartInputHatches.add(hatch);
         }
         if (aMetaTileEntity instanceof MTEHatchInput) {
             return mInputHatches.add((MTEHatchInput) aMetaTileEntity);

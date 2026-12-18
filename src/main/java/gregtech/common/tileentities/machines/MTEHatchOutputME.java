@@ -70,6 +70,9 @@ public class MTEHatchOutputME extends MTEHatchOutput implements IPowerChannelSta
     private static final long DEFAULT_CAPACITY = 128_000;
     private long baseCapacity = DEFAULT_CAPACITY;
 
+    protected long lastSeenOutputAmount = 0;
+    protected boolean outputAmountInitialised = false;
+
     private BaseActionSource requestSource = null;
     private @Nullable AENetworkProxy gridProxy = null;
     final IItemList<IAEFluidStack> fluidCache = AEApi.instance()
@@ -533,5 +536,32 @@ public class MTEHatchOutputME extends MTEHatchOutput implements IPowerChannelSta
     @Override
     public void addUIWidgets(ModularWindow.Builder builder, UIBuildContext buildContext) {
         getBaseMetaTileEntity().add1by1Slot(builder);
+    }
+
+    // --- PORTED #7185: watcher support --------------------------------------------------
+
+    /**
+     * The cache is only emptied in {@link #flushCachedStack()}, which runs in {@code onPostTick} before the parent
+     * chain reaches this method, so a drain is seen on the same tick.
+     * <p>
+     * The parent's aggregate is replaced here: {@code getCapacity()} returns 0 and {@code fill()} goes straight to
+     * AE, so {@code mFluid} is never populated and the inherited calculation would always report zero.
+     */
+    @Override
+    protected void updateWatchers() {
+        if (watchersIsEmpty()) return;
+
+        final long amount = getCachedAmount();
+        if (!outputAmountInitialised) {
+            outputAmountInitialised = true;
+            lastSeenOutputAmount = amount;
+            return;
+        }
+        if (amount < lastSeenOutputAmount) {
+            lastSeenOutputAmount = amount;
+            notifyWatchers(RecipeCheckReason.IMMEDIATE);
+            return;
+        }
+        lastSeenOutputAmount = amount;
     }
 }

@@ -63,6 +63,9 @@ public class MTEHatchOutputBusME extends MTEHatchOutputBus implements IPowerChan
     private static final long DEFAULT_CAPACITY = 1_600;
     private long baseCapacity = DEFAULT_CAPACITY;
 
+    protected long lastSeenOutputAmount = 0;
+    protected boolean outputAmountInitialised = false;
+
     private BaseActionSource requestSource = null;
     private @Nullable AENetworkProxy gridProxy = null;
     final IItemList<IAEItemStack> itemCache = AEApi.instance()
@@ -195,7 +198,7 @@ public class MTEHatchOutputBusME extends MTEHatchOutputBus implements IPowerChan
 
     @Override
     public boolean onWireCutterRightClick(ForgeDirection side, ForgeDirection wrenchingSide, EntityPlayer aPlayer,
-        float aX, float aY, float aZ) {
+                                          float aX, float aY, float aZ) {
         additionalConnection = !additionalConnection;
         updateValidGridProxySides();
         aPlayer.addChatComponentMessage(
@@ -466,5 +469,33 @@ public class MTEHatchOutputBusME extends MTEHatchOutputBus implements IPowerChan
     @Override
     public boolean acceptsItemLock() {
         return false;
+    }
+
+    // --- PORTED #7185: watcher support --------------------------------------------------
+
+    /**
+     * The cache is only emptied in {@link #flushCachedStack()}, which runs in {@code onPostTick} before the parent
+     * chain reaches this method, so a drain is seen on the same tick and the controller can push another recipe's
+     * output immediately instead of waiting up to 40 ticks.
+     * <p>
+     * The parent's inventory-based aggregate is replaced here: {@code mInventory} only holds the storage-cell
+     * upgrade, whose stack size never changes, so the inherited calculation would report constant zero change.
+     */
+    @Override
+    protected void updateWatchers() {
+        if (watchersIsEmpty()) return;
+
+        final long amount = getCachedAmount();
+        if (!outputAmountInitialised) {
+            outputAmountInitialised = true;
+            lastSeenOutputAmount = amount;
+            return;
+        }
+        if (amount < lastSeenOutputAmount) {
+            lastSeenOutputAmount = amount;
+            notifyWatchers(RecipeCheckReason.IMMEDIATE);
+            return;
+        }
+        lastSeenOutputAmount = amount;
     }
 }

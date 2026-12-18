@@ -17,10 +17,14 @@ import gregtech.api.metatileentity.MetaTileEntity;
 import gregtech.api.recipe.RecipeMap;
 import gregtech.api.render.TextureFactory;
 import gregtech.api.util.GTUtility;
+import gregtech.common.tileentities.machines.ISmartInputHatch;
 
-public class MTEHatchInput extends MTEHatch {
+public class MTEHatchInput extends MTEHatch implements ISmartInputHatch {
 
     public RecipeMap<?> mRecipeMap = null;
+
+    protected int lastSeenFluidAmount = 0;
+    protected boolean fluidAmountInitialised = false;
 
     public MTEHatchInput(int aID, String aName, String aNameRegional, int aTier) {
         this(
@@ -188,5 +192,50 @@ public class MTEHatchInput extends MTEHatch {
     @Override
     public int getTankPressure() {
         return -100;
+    }
+
+    @Override
+    public boolean doFastRecipeCheck() {
+        return true;
+    }
+
+    /**
+     * Legacy polling API. Unused once #6893's push-based checks are active, kept to satisfy the interface.
+     */
+    @Override
+    public boolean justUpdated() {
+        return false;
+    }
+
+    /**
+     * Sum of stored fluid across all tanks, plus item stack sizes so filled-container input is noticed too.
+     */
+    protected long computeContentAmount() {
+        long amount = 0;
+        final int size = getSizeInventory();
+        for (int i = 0; i < size; i++) {
+            ItemStack stack = getStackInSlot(i);
+            if (stack != null) amount += stack.stackSize;
+        }
+        FluidStack fillable = getFillableStack();
+        if (fillable != null) amount += fillable.amount;
+        return amount;
+    }
+
+    /**
+     * React to gains only. A decrease means the controller just consumed inputs, so a second check would be wasted.
+     */
+    @Override
+    protected void updateWatchers() {
+        final long amount = computeContentAmount();
+        if (!fluidAmountInitialised) {
+            fluidAmountInitialised = true;
+            lastSeenFluidAmount = (int) Math.min(Integer.MAX_VALUE, amount);
+            return;
+        }
+        if (amount > lastSeenFluidAmount) {
+            notifyWatchers();
+        }
+        lastSeenFluidAmount = (int) Math.min(Integer.MAX_VALUE, amount);
     }
 }

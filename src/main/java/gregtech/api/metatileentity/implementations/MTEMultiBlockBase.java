@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import gregtech.common.tileentities.machines.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -103,15 +104,6 @@ import gregtech.common.gui.modularui.widget.CheckRecipeResultSyncer;
 import gregtech.common.gui.modularui.widget.ShutDownReasonSyncer;
 import gregtech.common.items.MetaGeneratedTool01;
 import gregtech.common.pollution.Pollution;
-import gregtech.common.tileentities.machines.IDualInputHatch;
-import gregtech.common.tileentities.machines.IDualInputInventory;
-import gregtech.common.tileentities.machines.IRecipeProcessingAwareHatch;
-import gregtech.common.tileentities.machines.ISmartInputHatch;
-import gregtech.common.tileentities.machines.MTEHatchCraftingInputME;
-import gregtech.common.tileentities.machines.MTEHatchInputBusME;
-import gregtech.common.tileentities.machines.MTEHatchInputME;
-import gregtech.common.tileentities.machines.MTEHatchOutputBusME;
-import gregtech.common.tileentities.machines.MTEHatchOutputME;
 import gregtech.common.tileentities.machines.multi.MTELargeTurbine;
 import gtPlusPlus.xmod.gregtech.api.metatileentity.implementations.MTEHatchSteamBusInput;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
@@ -122,13 +114,17 @@ import ru.justagod.cutter.GradleSide;
 import ru.justagod.cutter.GradleSideOnly;
 
 public abstract class MTEMultiBlockBase extends MetaTileEntity
-    implements IControllerWithOptionalFeatures, IAddGregtechLogo, IAddUIWidgets, IBindPlayerInventoryUI {
+    implements IControllerWithOptionalFeatures, IAddGregtechLogo, IAddUIWidgets, IBindPlayerInventoryUI,
+    IHatchWatcher {
 
     public static boolean disableMaintenance;
     public boolean hasMaintenanceChecks = getDefaultHasMaintenanceChecks();
     public boolean mMachine = false, mWrench = false, mScrewdriver = false, mSoftHammer = false, mHardHammer = false,
         mSolderingTool = false, mCrowbar = false, mRunningOnLoad = false;
     public boolean mStructureChanged = false;
+    private volatile boolean recipeCheckImmediately = false;
+    private volatile boolean recipeCheckThrottled = false;
+    private long throttleUnitNextCheck = 0;
     public int mPollution = 0, mProgresstime = 0, mMaxProgresstime = 0, mEUt = 0, mEfficiencyIncrease = 0,
         mStartUpCheck = 100, mRuntime = 0, mEfficiency = 0;
     public volatile boolean mUpdated = false;
@@ -419,6 +415,15 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
     }
 
     @Override
+    public void scheduleRecipeCheck(RecipeCheckReason reason) {
+        if (reason == null || !reason.throttled) {
+            recipeCheckImmediately = true;
+        } else {
+            recipeCheckThrottled = true;
+        }
+    }
+
+    @Override
     public void onMachineBlockUpdate() {
         mUpdated = true;
     }
@@ -428,6 +433,12 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
      * method, call super, and clear your own hatches
      */
     public void clearHatches() {
+        for (IDualInputHatch hatch : mDualInputHatches) {
+            if (hatch instanceof ISmartInputHatch smart) smart.removeWatcher(this);
+        }
+        for (ISmartInputHatch hatch : mSmartInputHatches) {
+            hatch.removeWatcher(this);
+        }
         mInputHatches.clear();
         mInputBusses.clear();
         mOutputHatches.clear();
@@ -551,24 +562,31 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
             sendStartMultiBlockSoundLoop();
         }
         this.checkRecipeResult = result;
+        if (!result.wasSuccessful()) {
+            throttleUnitNextCheck = mTotalRunTime + getThrottledCheckCooldownTicks();
+        } else {
+            throttleUnitNextCheck = 0;
+        }
         endRecipeProcessing();
         // Don't use `result` here because `endRecipeProcessing()` might mutate `this.checkRecipeResult`
         return this.checkRecipeResult.wasSuccessful();
     }
 
     private boolean shouldCheckRecipeThisTick(long aTick) {
-        // do a recipe check if any crafting input hatch just got pushed in items
-        boolean shouldCheck = false;
-        // check all of them (i.e. do not return early) to reset the state of all of them.
-        for (IDualInputHatch craftingInputMe : mDualInputHatches) {
-            shouldCheck |= craftingInputMe.justUpdated();
+        // PORTED #6893/#7185: hatches push these flags instead of us polling every hatch each tick
+        if (recipeCheckImmediately) {
+            recipeCheckImmediately = false;
+            recipeCheckThrottled = false;
+            return true;
         }
-        if (shouldCheck) return true;
-        // Do the same for Smart Input Hatches
-        for (ISmartInputHatch smartInputHatch : mSmartInputHatches) {
-            shouldCheck |= smartInputHatch.justUpdated();
+        if (recipeCheckThrottled) {
+            recipeCheckThrottled = false;
+            // A throttled change is dropped while the machine is cooling down after a failed check.
+            // It will come back on its own: the source is still there and will notify again.
+            if (mTotalRunTime >= throttleUnitNextCheck) {
+                return true;
+            }
         }
-        if (shouldCheck) return true;
 
         // Perform more frequent recipe change after the machine just shuts down.
         long timeElapsed = mTotalRunTime - mLastWorkingTick;
@@ -585,6 +603,10 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
                 || timeElapsed == 85;
         }
         return false;
+    }
+
+    protected long getThrottledCheckCooldownTicks() {
+        return 20;
     }
 
     protected void runMachine(IGregTechTileEntity aBaseMetaTileEntity, long aTick) {
@@ -1009,7 +1031,7 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
 
     /**
      * Gets the pollution this Device outputs to a Muffler per tick (10000 = one Pullution Block)
-     * 
+     *
      * @param aStack what is in controller
      */
     public int getPollutionPerTick(ItemStack aStack) {
@@ -1021,7 +1043,7 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
      * the code of the multiblock.
      *
      * This returns the unmodified raw pollution value, not the one after muffler discounts.
-     * 
+     *
      * @param aStack what is in controller
      */
     public int getPollutionPerSecond(ItemStack aStack) {
@@ -1712,6 +1734,12 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
         }
     }
 
+    protected void applyWatcherRegistration(IMetaTileEntity metaTileEntity) {
+        if (metaTileEntity instanceof ISmartInputHatch smart) {
+            smart.addWatcher(this);
+        }
+    }
+
     public boolean addToMachineList(IGregTechTileEntity aTileEntity, int aBaseCasingIndex) {
         if (aTileEntity == null) return false;
         IMetaTileEntity aMetaTileEntity = aTileEntity.getMetaTileEntity();
@@ -1722,11 +1750,13 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
         }
         if (aMetaTileEntity instanceof IDualInputHatch hatch) {
             hatch.updateCraftingIcon(this.getMachineCraftingIcon());
+            applyWatcherRegistration(aMetaTileEntity);
             return mDualInputHatches.add(hatch);
         }
         if (aMetaTileEntity instanceof ISmartInputHatch hatch) {
             // Only add them to be iterated if enabled for performance reasons
             if (hatch.doFastRecipeCheck()) {
+                hatch.addWatcher(this);
                 mSmartInputHatches.add(hatch);
             }
         }
@@ -1831,7 +1861,10 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
         }
         if (aMetaTileEntity instanceof MTEHatchSteamBusInput) return false;
         if (aMetaTileEntity instanceof ISmartInputHatch hatch) {
-            mSmartInputHatches.add(hatch);
+            if (hatch.doFastRecipeCheck()) {
+                hatch.addWatcher(this);
+                mSmartInputHatches.add(hatch);
+            }
         }
         if (aMetaTileEntity instanceof MTEHatchInputBus hatch) {
             hatch.updateTexture(aBaseCasingIndex);
@@ -1859,7 +1892,10 @@ public abstract class MTEMultiBlockBase extends MetaTileEntity
         IMetaTileEntity aMetaTileEntity = aTileEntity.getMetaTileEntity();
         if (aMetaTileEntity == null) return false;
         if (aMetaTileEntity instanceof ISmartInputHatch hatch) {
-            mSmartInputHatches.add(hatch);
+            if (hatch.doFastRecipeCheck()) { // PORTED #6893
+                hatch.addWatcher(this);
+                mSmartInputHatches.add(hatch);
+            }
         }
         if (aMetaTileEntity instanceof MTEHatchInput hatch) {
             hatch.updateTexture(aBaseCasingIndex);

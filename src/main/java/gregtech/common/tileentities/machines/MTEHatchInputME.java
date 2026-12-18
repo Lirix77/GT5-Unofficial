@@ -40,7 +40,6 @@ import com.gtnewhorizons.modularui.api.screen.UIBuildContext;
 import com.gtnewhorizons.modularui.api.widget.Interactable;
 import com.gtnewhorizons.modularui.common.fluid.FluidStackTank;
 import com.gtnewhorizons.modularui.common.widget.ButtonWidget;
-import com.gtnewhorizons.modularui.common.widget.CycleButtonWidget;
 import com.gtnewhorizons.modularui.common.widget.DrawableWidget;
 import com.gtnewhorizons.modularui.common.widget.FakeSyncWidget;
 import com.gtnewhorizons.modularui.common.widget.FluidSlotWidget;
@@ -111,8 +110,6 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
     protected int minAutoPullAmount = 1;
     private int autoPullRefreshTime = 100;
     protected boolean processingRecipe = false;
-    private boolean justHadNewFluids = false;
-    private boolean expediteRecipeCheck = false;
 
     protected static final int CONFIG_WINDOW_ID = 10;
 
@@ -173,14 +170,7 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
             while (iterator.hasNext() && index < SLOT_COUNT) {
                 IAEFluidStack currItem = iterator.next();
                 if (currItem.getStackSize() >= minAutoPullAmount) {
-                    FluidStack fluidStack = GTUtility.copyAmount(1, currItem.getFluidStack());
-                    if (expediteRecipeCheck) {
-                        FluidStack previous = storedFluids[index];
-                        if (fluidStack != null && previous != null) {
-                            justHadNewFluids = !fluidStack.isFluidEqual(previous);
-                        }
-                    }
-                    storedFluids[index] = fluidStack;
+                    storedFluids[index] = GTUtility.copyAmount(1, currItem.getFluidStack());
                     index++;
                 }
             }
@@ -227,18 +217,12 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
         return shadowStoredFluids;
     }
 
+    /**
+     * PORTED #7185: always false. Watchers are pushed from {@link #updateWatchers()} instead of being polled.
+     */
     @Override
     public boolean justUpdated() {
-        if (expediteRecipeCheck) {
-            boolean ret = justHadNewFluids;
-            justHadNewFluids = false;
-            return ret;
-        }
         return false;
-    }
-
-    public void setRecipeCheck(boolean value) {
-        expediteRecipeCheck = value;
     }
 
     @Override
@@ -376,10 +360,12 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
             refreshFluidList();
         }
         updateAllInformationSlots();
+        notifyWatchers(RecipeCheckReason.IMMEDIATE);
     }
 
+    @Override
     public boolean doFastRecipeCheck() {
-        return expediteRecipeCheck;
+        return true;
     }
 
     private void updateAllInformationSlots() {
@@ -411,16 +397,7 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
             IAEFluidStack request = AEFluidStack.create(fluidStack);
             request.setStackSize(Integer.MAX_VALUE);
             IAEFluidStack result = sg.extractItems(request, Actionable.SIMULATE, getRequestSource());
-            FluidStack resultFluid = (result != null) ? result.getFluidStack() : null;
-            // We want to track if any FluidStack is modified to notify any connected controllers to make a recipe check
-            // early
-            if (expediteRecipeCheck) {
-                FluidStack previous = storedInformationFluids[index];
-                if (resultFluid != null) {
-                    justHadNewFluids = !resultFluid.isFluidEqual(previous);
-                }
-            }
-            storedInformationFluids[index] = resultFluid;
+            storedInformationFluids[index] = (result != null) ? result.getFluidStack() : null;
         } catch (final GridAccessException ignored) {}
     }
 
@@ -523,7 +500,6 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
         aNBT.setBoolean("autoPull", autoPullFluidList);
         aNBT.setInteger("minAmount", minAutoPullAmount);
         aNBT.setBoolean("additionalConnection", additionalConnection);
-        aNBT.setBoolean("expediteRecipeCheck", expediteRecipeCheck);
         aNBT.setInteger("refreshTime", autoPullRefreshTime);
         getProxy().writeToNBT(aNBT);
     }
@@ -549,7 +525,6 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
         minAutoPullAmount = aNBT.getInteger("minAmount");
         autoPullFluidList = aNBT.getBoolean("autoPull");
         additionalConnection = aNBT.getBoolean("additionalConnection");
-        expediteRecipeCheck = aNBT.getBoolean("expediteRecipeCheck");
         if (aNBT.hasKey("refreshTime")) {
             autoPullRefreshTime = aNBT.getInteger("refreshTime");
         }
@@ -591,6 +566,7 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
             }
         }
         updateValidGridProxySides();
+        notifyWatchers(RecipeCheckReason.IMMEDIATE);
         return true;
     }
 
@@ -694,6 +670,7 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
                         if (getBaseMetaTileEntity().isServerSide()) {
                             updateInformationSlot(slotIndex);
                             detectAndSendChanges(false);
+                            notifyWatchers(RecipeCheckReason.IMMEDIATE);
                         }
                     }
 
@@ -829,7 +806,7 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
 
     protected ModularWindow createStackSizeConfigurationWindow(final EntityPlayer player) {
         final int WIDTH = 78;
-        final int HEIGHT = 115;
+        final int HEIGHT = 72;
         final int PARENT_WIDTH = getGUIWidth();
         final int PARENT_HEIGHT = getGUIHeight();
         ModularWindow.Builder builder = ModularWindow.builder(WIDTH, HEIGHT);
@@ -869,19 +846,6 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
                     .setSize(70, 18)
                     .setPos(3, 58)
                     .setBackground(GTUITextures.BACKGROUND_TEXT_FIELD));
-        builder.widget(
-            TextWidget.localised("GT5U.machines.stocking_bus.force_check")
-                .setPos(3, 88)
-                .setSize(50, 14))
-            .widget(
-                new CycleButtonWidget().setToggle(() -> expediteRecipeCheck, val -> setRecipeCheck(val))
-                    .setTextureGetter(
-                        state -> expediteRecipeCheck ? GTUITextures.OVERLAY_BUTTON_CHECKMARK
-                            : GTUITextures.OVERLAY_BUTTON_CROSS)
-                    .setBackground(GTUITextures.BUTTON_STANDARD)
-                    .setPos(53, 87)
-                    .setSize(16, 16)
-                    .addTooltip(StatCollector.translateToLocal("GT5U.machines.stocking_bus.hatch_warning")));
         return builder.build();
     }
 
@@ -930,6 +894,33 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
         super.getWailaNBTData(player, tile, tag, world, x, y, z);
     }
 
+    // --- PORTED #7185: watcher support --------------------------------------------------
+
+    /**
+     * Stocking hatches rewrite their fluid list from the ME network on their own schedule, so a change here can
+     * repeat every refresh tick. Report it as THROTTLED so the controller may drop it during a post-failure cooldown.
+     */
+    @Override
+    protected void updateWatchers() {
+        if (watchersIsEmpty()) return;
+
+        long amount = 0;
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            FluidStack f = storedFluids[i];
+            if (f != null) amount += f.amount;
+        }
+
+        if (!fluidAmountInitialised) {
+            fluidAmountInitialised = true;
+            lastSeenFluidAmount = (int) Math.min(Integer.MAX_VALUE, amount);
+            return;
+        }
+        if (amount != lastSeenFluidAmount) {
+            lastSeenFluidAmount = (int) Math.min(Integer.MAX_VALUE, amount);
+            notifyWatchers(RecipeCheckReason.THROTTLED);
+        }
+    }
+
     private static String[] getDescriptionArray(boolean autoPullAvailable) {
         List<String> strings = new ArrayList<>(8);
         strings.add("Advanced fluid input for Multiblocks");
@@ -942,8 +933,7 @@ public class MTEHatchInputME extends MTEHatchInput implements IPowerChannelState
                 "Auto-Pull from ME mode will automatically stock the first 16 fluid in the ME system, updated every 5 seconds.");
             strings.add("Toggle by right-clicking with screwdriver, or use the GUI.");
             strings.add(
-                "Use the GUI to limit the minimum stack size for Auto-Pulling, adjust the slot refresh timer and enable fast recipe checks.");
-            strings.add("WARNING: Fast recipe checks can be laggy. Use with caution.");
+                "Use the GUI to limit the minimum stack size for Auto-Pulling and adjust the slot refresh timer.");
         }
 
         strings.add("Change ME connection behavior by right-clicking with wire cutter.");

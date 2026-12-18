@@ -12,4 +12,7 @@ public interface ISmartInputHatch {
 
     boolean doFastRecipeCheck();
 
+    default void addWatcher(IHatchWatcher watcher) {}
+
+    default void removeWatcher(IHatchWatcher watcher) {}
 }

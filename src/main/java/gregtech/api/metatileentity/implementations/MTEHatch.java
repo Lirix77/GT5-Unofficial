@@ -1,14 +1,20 @@
 package gregtech.api.metatileentity.implementations;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import gregtech.common.tileentities.machines.RecipeCheckReason;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.common.util.ForgeDirection;
+import net.minecraftforge.fluids.FluidStack;
 
 import appeng.api.crafting.ICraftingIconProvider;
 import gregtech.api.enums.GTValues;
 import gregtech.api.enums.Textures;
 import gregtech.api.interfaces.ITexture;
 import gregtech.api.interfaces.tileentity.IGregTechTileEntity;
+import gregtech.common.tileentities.machines.IHatchWatcher;
 
 /**
  * Handles texture changes internally. No special calls are necessary other than updateTexture in add***ToMachineList.
@@ -32,13 +38,17 @@ public abstract class MTEHatch extends MTEBasicTank implements ICraftingIconProv
 
     private ItemStack ae2CraftingIcon;
 
+    private final List<IHatchWatcher> watchers = new ArrayList<>();
+    private int lastWatchedSignature = 0;
+    private boolean watchedSignatureInitialised = false;
+
     public MTEHatch(int aID, String aName, String aNameRegional, int aTier, int aInvSlotCount, String aDescription,
-        ITexture... aTextures) {
+                    ITexture... aTextures) {
         super(aID, aName, aNameRegional, aTier, aInvSlotCount, aDescription, aTextures);
     }
 
     public MTEHatch(int aID, String aName, String aNameRegional, int aTier, int aInvSlotCount, String[] aDescription,
-        ITexture... aTextures) {
+                    ITexture... aTextures) {
         super(aID, aName, aNameRegional, aTier, aInvSlotCount, aDescription, aTextures);
     }
 
@@ -65,7 +75,7 @@ public abstract class MTEHatch extends MTEBasicTank implements ICraftingIconProv
 
     @Override
     public ITexture[] getTexture(IGregTechTileEntity aBaseMetaTileEntity, ForgeDirection side, ForgeDirection aFacing,
-        int colorIndex, boolean aActive, boolean redstoneLevel) {
+                                 int colorIndex, boolean aActive, boolean redstoneLevel) {
         int texturePointer = (byte) (actualTexture & 0x7F); // just to be sure, from my testing the 8th bit cannot be
                                                             // set clientside
         int textureIndex = texturePointer | (mTexturePage << 7); // Shift seven since one page is 128 textures!
@@ -247,6 +257,9 @@ public abstract class MTEHatch extends MTEBasicTank implements ICraftingIconProv
             // change
             mTexturePage = 0; // assuming old code only supports page 0
         }
+        if (aBaseMetaTileEntity != null && aBaseMetaTileEntity.isServerSide()) {
+            updateWatchers();
+        }
         super.onPreTick(aBaseMetaTileEntity, aTick);
     }
 
@@ -254,5 +267,91 @@ public abstract class MTEHatch extends MTEBasicTank implements ICraftingIconProv
 
     public int getCircuitSlot() {
         return -1;
+    }
+
+    /**
+     * Register a controller to be notified when this hatch's contents change.
+     */
+    public void addWatcher(IHatchWatcher watcher) {
+        if (watcher == null) return;
+        if (!watchers.contains(watcher)) {
+            watchers.add(watcher);
+            // Force the next updateWatchers() to notify, so a hatch that already holds items
+            // when the structure is formed still triggers one immediate check.
+            watchedSignatureInitialised = false;
+        }
+    }
+
+    /**
+     * Unregister a controller. Must be called when the structure is rebuilt so no stale reference is kept.
+     */
+    public void removeWatcher(IHatchWatcher watcher) {
+        if (watcher == null) return;
+        watchers.remove(watcher);
+    }
+
+    /**
+     * Notify every registered controller that a recipe check is wanted.
+     * <p>
+     * Defaults to {@link RecipeCheckReason#IMMEDIATE}; hatches that restock from an external network every tick
+     * should call {@link #notifyWatchers(RecipeCheckReason)} with {@link RecipeCheckReason#THROTTLED} instead.
+     */
+    protected void notifyWatchers() {
+        notifyWatchers(RecipeCheckReason.IMMEDIATE);
+    }
+
+    /**
+     * Notify every registered controller, passing along why the check is wanted.
+     */
+    protected void notifyWatchers(RecipeCheckReason reason) {
+        for (int i = 0, size = watchers.size(); i < size; i++) {
+            watchers.get(i)
+                .scheduleRecipeCheck(reason);
+        }
+    }
+
+    protected boolean watchersIsEmpty() {
+        return watchers.isEmpty();
+    }
+
+    /**
+     * Cheap fingerprint of inventory + tank. A collision only costs a redundant check; a miss costs one tick of
+     * delay at most.
+     */
+    protected int computeContentSignature() {
+        int result = 1;
+        final int size = getSizeInventory();
+        for (int i = 0; i < size; i++) {
+            ItemStack stack = getStackInSlot(i);
+            if (stack == null) continue;
+            result = 31 * result + i;
+            result = 31 * result
+                + (stack.getItem() != null ? System.identityHashCode(stack.getItem()) : 0);
+            result = 31 * result + stack.getItemDamage();
+            result = 31 * result + stack.stackSize;
+            result = 31 * result + (stack.hasTagCompound() ? stack.getTagCompound().hashCode() : 0);
+        }
+        FluidStack fluid = getFillableStack();
+        if (fluid != null) {
+            result = 31 * result + (fluid.getFluid() != null ? fluid.getFluid().getName().hashCode() : 0);
+            result = 31 * result + fluid.amount;
+        }
+        return result;
+    }
+
+    /**
+     * Compare the current content fingerprint against the cached one and notify watchers on change.
+     */
+    protected void updateWatchers() {
+        final int signature = computeContentSignature();
+        if (!watchedSignatureInitialised) {
+            watchedSignatureInitialised = true;
+            lastWatchedSignature = signature;
+            return;
+        }
+        if (signature != lastWatchedSignature) {
+            lastWatchedSignature = signature;
+            notifyWatchers();
+        }
     }
 }

@@ -168,8 +168,8 @@ public class MTEHatchCraftingInputME extends MTEHatchInputBus
         public boolean hasChanged(ItemStack newPattern, World world) {
             return newPattern == null
                 || (!ItemStack.areItemStacksEqual(pattern, newPattern) && !this.patternDetails.equals(
-                    ((ICraftingPatternItem) Objects.requireNonNull(pattern.getItem()))
-                        .getPatternForItem(newPattern, world)));
+                ((ICraftingPatternItem) Objects.requireNonNull(pattern.getItem()))
+                    .getPatternForItem(newPattern, world)));
         }
 
         public void updateSlotItems() {
@@ -335,7 +335,6 @@ public class MTEHatchCraftingInputME extends MTEHatchInputBus
         MAX_PATTERN_COUNT);
 
     private boolean needPatternSync = true;
-    private boolean justHadNewItems = false;
 
     private String customName = null;
     private final boolean supportFluids;
@@ -760,7 +759,7 @@ public class MTEHatchCraftingInputME extends MTEHatchInputBus
                 .setBackground(GTUITextures.BUTTON_STANDARD, GTUITextures.OVERLAY_BUTTON_X2)
                 .addTooltip(StatCollector.translateToLocal("gui.tooltips.appliedenergistics2.DoublePatterns"))
                 .setSize(16, 16)
-                .setPos(194, 10));;
+                .setPos(194, 10));
     }
 
     @Override
@@ -903,7 +902,7 @@ public class MTEHatchCraftingInputME extends MTEHatchInputBus
             .insertItemsAndFluids(table)) {
             return false;
         }
-        justHadNewItems = true;
+        notifyWatchers(RecipeCheckReason.THROTTLED);
         return true;
     }
 
@@ -932,13 +931,6 @@ public class MTEHatchCraftingInputME extends MTEHatchInputBus
                 slot.refund(getProxy(), getRequest());
             } catch (GridAccessException ignored) {}
         }
-    }
-
-    @Override
-    public boolean justUpdated() {
-        boolean ret = justHadNewItems;
-        justHadNewItems = false;
-        return ret;
     }
 
     @Override
@@ -1097,5 +1089,41 @@ public class MTEHatchCraftingInputME extends MTEHatchInputBus
             }
         } catch (Throwable ignored) {}
         CraftingGridCache.unpauseRebuilds();
+    }
+
+    // --- PORTED #7185: watcher support --------------------------------------------------
+
+    /**
+     * The inherited aggregate walks {@code mInventory}, which here holds encoded patterns, the circuit and the
+     * manual slot - configuration, not consumables. What the controller actually consumes arrives through
+     * {@code pushPattern()} into the per-pattern inventories, so that is what is measured here.
+     */
+    @Override
+    protected void updateWatchers() {
+        if (watchersIsEmpty()) return;
+
+        long amount = 0;
+        for (PatternSlot slot : internalInventory) {
+            if (slot == null) continue;
+            for (ItemStack stack : slot.itemInventory) {
+                if (stack != null) amount += stack.stackSize;
+            }
+            for (FluidStack fluid : slot.fluidInventory) {
+                if (fluid != null) amount += fluid.amount;
+            }
+        }
+        final int circuit = readCircuitSetting();
+
+        if (!itemAmountInitialised) {
+            itemAmountInitialised = true;
+            lastSeenItemAmount = amount;
+            lastSeenCircuit = circuit;
+            return;
+        }
+        if (amount != lastSeenItemAmount || circuit != lastSeenCircuit) {
+            lastSeenItemAmount = amount;
+            lastSeenCircuit = circuit;
+            notifyWatchers(RecipeCheckReason.THROTTLED);
+        }
     }
 }

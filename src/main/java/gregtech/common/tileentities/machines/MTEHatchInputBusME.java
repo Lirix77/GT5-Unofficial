@@ -35,7 +35,6 @@ import com.gtnewhorizons.modularui.api.screen.ModularWindow;
 import com.gtnewhorizons.modularui.api.screen.UIBuildContext;
 import com.gtnewhorizons.modularui.common.internal.wrapper.BaseSlot;
 import com.gtnewhorizons.modularui.common.widget.ButtonWidget;
-import com.gtnewhorizons.modularui.common.widget.CycleButtonWidget;
 import com.gtnewhorizons.modularui.common.widget.DrawableWidget;
 import com.gtnewhorizons.modularui.common.widget.FakeSyncWidget;
 import com.gtnewhorizons.modularui.common.widget.SlotGroup;
@@ -97,8 +96,6 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
     private int autoPullRefreshTime = 100;
     private static final int CONFIG_WINDOW_ID = 10;
     private boolean additionalConnection = false;
-    private boolean justHadNewItems = false;
-    private boolean expediteRecipeCheck = false;
 
     public MTEHatchInputBusME(int aID, boolean autoPullAvailable, String aName, String aNameRegional) {
         super(
@@ -220,7 +217,6 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
         aNBT.setBoolean("autoStock", autoPullItemList);
         aNBT.setInteger("minAutoPullStackSize", minAutoPullStackSize);
         aNBT.setBoolean("additionalConnection", additionalConnection);
-        aNBT.setBoolean("expediteRecipeCheck", expediteRecipeCheck);
         aNBT.setInteger("refreshTime", autoPullRefreshTime);
         getProxy().writeToNBT(aNBT);
     }
@@ -239,10 +235,16 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
             refreshItemList();
         }
         updateAllInformationSlots();
+        notifyWatchers(RecipeCheckReason.IMMEDIATE);
     }
 
+    /**
+     * no opt-in any more. Stocking buses always want an immediate check when their pattern changes,
+     * because the controller can no longer poll them.
+     */
+    @Override
     public boolean doFastRecipeCheck() {
-        return expediteRecipeCheck;
+        return true;
     }
 
     @Override
@@ -263,12 +265,10 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
         autoPullItemList = aNBT.getBoolean("autoStock");
         minAutoPullStackSize = aNBT.getInteger("minAutoPullStackSize");
         additionalConnection = aNBT.getBoolean("additionalConnection");
-        expediteRecipeCheck = aNBT.getBoolean("expediteRecipeCheck");
         if (aNBT.hasKey("refreshTime")) {
             autoPullRefreshTime = aNBT.getInteger("refreshTime");
         }
         getProxy().readFromNBT(aNBT);
-
     }
 
     @Override
@@ -370,6 +370,7 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
         }
         setInventorySlotContents(getCircuitSlot(), circuit);
         updateValidGridProxySides();
+        notifyWatchers(RecipeCheckReason.IMMEDIATE);
         return true;
     }
 
@@ -418,26 +419,12 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
         return aIndex != getManualSlot();
     }
 
+    /**
+     * always false. Watchers are pushed from {@link #updateWatchers()} instead of being polled.
+     */
     @Override
     public boolean justUpdated() {
-        if (expediteRecipeCheck) {
-            boolean ret = justHadNewItems;
-            justHadNewItems = false;
-            return ret;
-        }
         return false;
-    }
-
-    public void setRecipeCheck(boolean value) {
-        expediteRecipeCheck = value;
-    }
-
-    @Override
-    public void setInventorySlotContents(int aIndex, ItemStack aStack) {
-        if (expediteRecipeCheck && aStack != null) {
-            justHadNewItems = true;
-        }
-        super.setInventorySlotContents(aIndex, aStack);
     }
 
     @Override
@@ -507,14 +494,7 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
             while (iterator.hasNext() && index < SLOT_COUNT) {
                 IAEItemStack currItem = iterator.next();
                 if (currItem.getStackSize() >= minAutoPullStackSize) {
-                    ItemStack itemstack = GTUtility.copyAmount(1, currItem.getItemStack());
-                    if (expediteRecipeCheck) {
-                        ItemStack previous = this.mInventory[index];
-                        if (itemstack != null) {
-                            justHadNewItems = !ItemStack.areItemStacksEqual(itemstack, previous);
-                        }
-                    }
-                    this.mInventory[index] = itemstack;
+                    this.mInventory[index] = GTUtility.copyAmount(1, currItem.getItemStack());
                     index++;
                 }
             }
@@ -557,7 +537,7 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
                     } catch (final GridAccessException ignored) {
                         controller.stopMachine(ShutDownReasonRegistry.CRITICAL_NONE);
                         checkRecipeResult = SimpleCheckRecipeResult
-                            .ofFailurePersistOnShutdown("stocking_hatch_fail_extraction");
+                            .ofFailurePersistOnShutdown("stocking_bus_fail_extraction");
                     }
                 }
                 savedStackSizes[i] = 0;
@@ -591,14 +571,6 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
                     request.setStackSize(Integer.MAX_VALUE);
                     IAEItemStack result = sg.extractItems(request, Actionable.SIMULATE, getRequestSource());
                     ItemStack s = (result != null) ? result.getItemStack() : null;
-                    // We want to track changes in any ItemStack to notify any connected controllers to make a recipe
-                    // check early
-                    if (expediteRecipeCheck) {
-                        ItemStack previous = getStackInSlot(aIndex + SLOT_COUNT);
-                        if (s != null) {
-                            justHadNewItems = !ItemStack.areItemStacksEqual(s, previous);
-                        }
-                    }
                     setInventorySlotContents(aIndex + SLOT_COUNT, s);
                     return s;
                 } catch (final GridAccessException ignored) {}
@@ -663,6 +635,7 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
                             final ItemStack newInfo = updateInformationSlot(aSlotIndex, cursorStack);
                             aeSlotWidgets[getMcSlot().getSlotIndex()].getMcSlot()
                                 .putStack(newInfo);
+                            notifyWatchers(RecipeCheckReason.IMMEDIATE);
                         }
                     }
 
@@ -766,7 +739,7 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
 
     protected ModularWindow createStackSizeConfigurationWindow(final EntityPlayer player) {
         final int WIDTH = 78;
-        final int HEIGHT = 115;
+        final int HEIGHT = 72;
         final int PARENT_WIDTH = getGUIWidth();
         final int PARENT_HEIGHT = getGUIHeight();
         ModularWindow.Builder builder = ModularWindow.builder(WIDTH, HEIGHT);
@@ -806,19 +779,6 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
                     .setSize(70, 18)
                     .setPos(3, 58)
                     .setBackground(GTUITextures.BACKGROUND_TEXT_FIELD));
-        builder.widget(
-            TextWidget.localised("GT5U.machines.stocking_bus.force_check")
-                .setPos(3, 88)
-                .setSize(50, 14))
-            .widget(
-                new CycleButtonWidget().setToggle(() -> expediteRecipeCheck, val -> setRecipeCheck(val))
-                    .setTextureGetter(
-                        state -> expediteRecipeCheck ? GTUITextures.OVERLAY_BUTTON_CHECKMARK
-                            : GTUITextures.OVERLAY_BUTTON_CROSS)
-                    .setBackground(GTUITextures.BUTTON_STANDARD)
-                    .setPos(53, 87)
-                    .setSize(16, 16)
-                    .addTooltip(StatCollector.translateToLocal("GT5U.machines.stocking_bus.hatch_warning")));
         return builder.build();
     }
 
@@ -867,6 +827,39 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
         super.getWailaNBTData(player, tile, tag, world, x, y, z);
     }
 
+    // --- watcher support --------------------------------------------------
+
+    /**
+     * Stocking buses rewrite their pattern from the ME network on their own schedule, so a change here can repeat
+     * every refresh tick. Report it as THROTTLED so the controller may drop it during a post-failure cooldown.
+     * <p>
+     * Only the pattern half (slots 0..15) is aggregated: the display half (16..31) mirrors network contents and is
+     * never input by itself.
+     */
+    @Override
+    protected void updateWatchers() {
+        if (watchersIsEmpty()) return;
+
+        long amount = 0;
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            ItemStack stack = mInventory[i];
+            if (stack != null) amount += stack.stackSize;
+        }
+        final int circuit = readCircuitSetting();
+
+        if (!itemAmountInitialised) {
+            itemAmountInitialised = true;
+            lastSeenItemAmount = amount;
+            lastSeenCircuit = circuit;
+            return;
+        }
+        if (amount != lastSeenItemAmount || circuit != lastSeenCircuit) {
+            lastSeenItemAmount = amount;
+            lastSeenCircuit = circuit;
+            notifyWatchers(RecipeCheckReason.THROTTLED);
+        }
+    }
+
     private static String[] getDescriptionArray(boolean autoPullAvailable) {
         List<String> strings = new ArrayList<>(8);
         strings.add("Advanced item input for Multiblocks");
@@ -879,8 +872,7 @@ public class MTEHatchInputBusME extends MTEHatchInputBus implements IConfigurati
                 "Auto-Pull from ME mode will automatically stock the first 16 items in the ME system, updated every 5 seconds.");
             strings.add("Toggle by right-clicking with screwdriver, or use the GUI.");
             strings.add(
-                "Use the GUI to limit the minimum stack size for Auto-Pulling, adjust the slot refresh timer and enable fast recipe checks.");
-            strings.add("WARNING: Fast recipe checks can be laggy. Use with caution.");
+                "Use the GUI to limit the minimum stack size for Auto-Pulling and adjust the slot refresh timer.");
         }
 
         strings.add("Change ME connection behavior by right-clicking with wire cutter.");
